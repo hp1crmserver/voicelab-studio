@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Sparkles,
   Square,
+  Star,
   Sun,
   Upload,
   Volume2,
@@ -108,6 +109,16 @@ interface RawSynthesisBuffer {
   styleId: string;
 }
 
+interface PreviewParamsSnapshot {
+  engine: 'neural' | 'system';
+  text: string;
+  voiceId: string;
+  systemVoiceURI: string;
+  styleId: string;
+  speed: number;
+  pitchSemitones: number;
+}
+
 function loadBrowserSystemVoices(): SystemVoiceItem[] {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return [];
@@ -129,6 +140,7 @@ function loadBrowserSystemVoices(): SystemVoiceItem[] {
         nameLower.includes('online') ||
         nameLower.includes('enhanced') ||
         nameLower.includes('premium'),
+      gender: detectBrowserVoiceGender(v.name),
     };
   });
 
@@ -166,6 +178,9 @@ export default function App() {
   const [voiceFilter, setVoiceFilter] = useState<
     'all' | 'spanish' | 'neural-hd' | 'multilingual' | 'female' | 'male' | 'favorites'
   >('spanish');
+  const [systemVoiceFilter, setSystemVoiceFilter] = useState<
+    'all' | 'spanish' | 'female' | 'male' | 'favorites'
+  >('all');
   const [selectedStyleId, setSelectedStyleId] = useState<string>(STYLE_PRESETS[0].id);
   const [speed, setSpeed] = useState<number>(1.0);
   const [pitchSemitones, setPitchSemitones] = useState<number>(0);
@@ -259,6 +274,10 @@ export default function App() {
   const [previewPeaks, setPreviewPeaks] = useState<number[]>([]);
   const [previewDuration, setPreviewDuration] = useState(0);
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
+  const [lastPreviewParams, setLastPreviewParams] =
+    useState<PreviewParamsSnapshot | null>(null);
+  const [autoPlayTrigger, setAutoPlayTrigger] = useState(0);
+  const dspKeyRef = useRef<string | null>(null);
 
   // History state
   const [historyItems, setHistoryItems] = useState<HistoryRecord[]>([]);
@@ -307,9 +326,34 @@ export default function App() {
         if (voiceFilter === 'spanish') return v.category === 'spanish';
         if (voiceFilter === 'multilingual') return v.category === 'multilingual';
         if (voiceFilter === 'neural-hd') return v.engineTier === 'pro';
+        if (voiceFilter === 'female') return v.gender === 'Femenina';
+        if (voiceFilter === 'male') return v.gender === 'Masculina';
+        if (voiceFilter === 'favorites') return favoriteVoiceIds.includes(v.id);
         return true;
       }),
-    [voiceFilter],
+    [voiceFilter, favoriteVoiceIds],
+  );
+
+  const filteredSystemVoices = useMemo(
+    () =>
+      systemVoices.filter((sv) => {
+        if (systemVoiceFilter === 'spanish') return sv.isSpanish;
+        if (systemVoiceFilter === 'female') return sv.gender === 'Femenina';
+        if (systemVoiceFilter === 'male') return sv.gender === 'Masculina';
+        if (systemVoiceFilter === 'favorites') return favoriteVoiceIds.includes(sv.voiceURI);
+        return true;
+      }),
+    [systemVoices, systemVoiceFilter, favoriteVoiceIds],
+  );
+
+  const neuralFavoriteCount = useMemo(
+    () => VOICE_PRESETS.filter((v) => favoriteVoiceIds.includes(v.id)).length,
+    [favoriteVoiceIds],
+  );
+
+  const systemFavoriteCount = useMemo(
+    () => systemVoices.filter((sv) => favoriteVoiceIds.includes(sv.voiceURI)).length,
+    [systemVoices, favoriteVoiceIds],
   );
 
   const charCount = text.length;
@@ -333,19 +377,30 @@ export default function App() {
   );
 
   const isPreviewStale = Boolean(
-    voiceEngine === 'neural' &&
-      rawSynthesis &&
-      (rawSynthesis.text !== text.trim() ||
-        rawSynthesis.voiceId !== selectedVoiceId ||
-        rawSynthesis.styleId !== selectedStyleId),
+    lastPreviewParams &&
+      (lastPreviewParams.engine !== voiceEngine ||
+        lastPreviewParams.text !== text.trim() ||
+        (voiceEngine === 'neural' &&
+          (lastPreviewParams.voiceId !== selectedVoiceId ||
+            lastPreviewParams.styleId !== selectedStyleId)) ||
+        (voiceEngine === 'system' &&
+          lastPreviewParams.systemVoiceURI !== selectedSystemVoiceURI) ||
+        Math.abs(lastPreviewParams.speed - speed) > 0.005 ||
+        lastPreviewParams.pitchSemitones !== pitchSemitones),
   );
 
   useEffect(() => {
     if (!rawSynthesis) {
+      dspKeyRef.current = null;
       setProcessedSamples(null);
       setPreviewBlob(null);
       setPreviewPeaks([]);
       setPreviewDuration(0);
+      return;
+    }
+
+    const key = `${rawSynthesis.text}:${rawSynthesis.voiceId}:${rawSynthesis.styleId}:${speed.toFixed(2)}:${pitchSemitones}`;
+    if (dspKeyRef.current === key) {
       return;
     }
 
@@ -359,6 +414,7 @@ export default function App() {
       const peaks = computeWaveformPeaks(processed, 72);
       const duration = processed.length / rawSynthesis.sampleRate;
 
+      dspKeyRef.current = key;
       setProcessedSamples(processed);
       setPreviewBlob(wavBlob);
       setPreviewPeaks(peaks);
@@ -484,10 +540,10 @@ export default function App() {
         utterance.pitch =
           mode === 'preview'
             ? Math.max(
-                0.5,
-                Math.min(2, 1 + pitchSemitones * 0.065 + genderPitchOffset),
+                0.25,
+                Math.min(2, 1 + pitchSemitones * 0.11 + genderPitchOffset),
               )
-            : Math.max(0.5, Math.min(2, 1 + genderPitchOffset));
+            : Math.max(0.25, Math.min(2, 1 + genderPitchOffset));
 
         utterance.onend = () => {
           setPlayingSampleId(null);
@@ -502,6 +558,15 @@ export default function App() {
           setPlayingSampleId(preset.id);
         } else {
           setIsPlayingSystemPreview(true);
+          setLastPreviewParams({
+            engine: 'neural',
+            text: spokenText,
+            voiceId: preset.id,
+            systemVoiceURI: selectedSystemVoiceURI,
+            styleId: selectedStyleId,
+            speed,
+            pitchSemitones,
+          });
         }
 
         window.speechSynthesis.speak(utterance);
@@ -513,7 +578,14 @@ export default function App() {
         startSpeech();
       }
     },
-    [findMatchingBrowserVoice, pitchSemitones, speed, stopAllSamples],
+    [
+      findMatchingBrowserVoice,
+      pitchSemitones,
+      selectedStyleId,
+      selectedSystemVoiceURI,
+      speed,
+      stopAllSamples,
+    ],
   );
 
   const handlePlayVoiceSample = async (voice: VoicePreset) => {
@@ -613,7 +685,7 @@ export default function App() {
         utterance.lang = 'es-ES';
       }
       utterance.rate = Math.max(0.5, Math.min(2, speed));
-      utterance.pitch = Math.max(0.5, Math.min(2, 1 + pitchSemitones * 0.065));
+      utterance.pitch = Math.max(0.25, Math.min(2, 1 + pitchSemitones * 0.11));
 
       utterance.onend = () => {
         setPlayingSystemURI(null);
@@ -628,6 +700,15 @@ export default function App() {
         setPlayingSystemURI(voiceURI);
       } else {
         setIsPlayingSystemPreview(true);
+        setLastPreviewParams({
+          engine: 'system',
+          text: spokenText,
+          voiceId: selectedVoiceId,
+          systemVoiceURI: voiceURI,
+          styleId: selectedStyleId,
+          speed,
+          pitchSemitones,
+        });
       }
 
       window.speechSynthesis.speak(utterance);
@@ -671,7 +752,7 @@ export default function App() {
     speakWithSystemVoice(trimmed, selectedSystemVoice.voiceURI, 'preview');
   };
 
-  const handleGeneratePreview = async () => {
+  const handleGeneratePreview = async (autoPlay = false) => {
     const trimmed = text.trim();
     if (!trimmed) {
       setPreviewError('Escribe, pega o importa texto antes de generar la vista previa.');
@@ -685,15 +766,25 @@ export default function App() {
     }
 
     if (voiceEngine === 'system') {
-      handleToggleSystemPreview();
+      if (!selectedSystemVoice) {
+        setSampleError('No hay voces del sistema disponibles.');
+        return;
+      }
+      if (isPlayingSystemPreview && !autoPlay) {
+        stopAllSamples();
+      } else {
+        if (isPlayingSystemPreview) stopAllSamples();
+        speakWithSystemVoice(trimmed, selectedSystemVoice.voiceURI, 'preview');
+      }
       return;
     }
 
     if (hasBackend === false) {
       setPreviewError(null);
-      if (isPlayingSystemPreview) {
+      if (isPlayingSystemPreview && !autoPlay) {
         stopAllSamples();
       } else {
+        if (isPlayingSystemPreview) stopAllSamples();
         speakPresetWithBrowserVoice(trimmed, selectedVoice, 'preview');
       }
       return;
@@ -732,14 +823,37 @@ export default function App() {
 
       const wavBytes = base64ToUint8Array(data.audioBase64);
       const decoded = decodeWavBytes(wavBytes);
-
-      setRawSynthesis({
+      const nextRaw: RawSynthesisBuffer = {
         samples: decoded.samples,
         sampleRate: decoded.sampleRate,
         text: trimmed,
         voiceId: selectedVoice.id,
         styleId: selectedStyle.id,
+      };
+      const processed = processSpeedAndPitch(decoded.samples, speed, pitchSemitones);
+      const wavBlob = encodeWavFromFloat32(processed, decoded.sampleRate);
+      const peaks = computeWaveformPeaks(processed, 72);
+      const duration = processed.length / decoded.sampleRate;
+
+      const key = `${trimmed}:${selectedVoice.id}:${selectedStyle.id}:${speed.toFixed(2)}:${pitchSemitones}`;
+      dspKeyRef.current = key;
+      setRawSynthesis(nextRaw);
+      setProcessedSamples(processed);
+      setPreviewBlob(wavBlob);
+      setPreviewPeaks(peaks);
+      setPreviewDuration(duration);
+      setLastPreviewParams({
+        engine: 'neural',
+        text: trimmed,
+        voiceId: selectedVoice.id,
+        systemVoiceURI: selectedSystemVoiceURI,
+        styleId: selectedStyle.id,
+        speed,
+        pitchSemitones,
       });
+      if (autoPlay) {
+        setAutoPlayTrigger((c) => c + 1);
+      }
     } catch (err) {
       setPreviewError(
         err instanceof Error
@@ -749,6 +863,64 @@ export default function App() {
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const handleUpdatePreview = () => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      setPreviewError('Escribe, pega o importa texto antes de actualizar la vista previa.');
+      return;
+    }
+
+    if (voiceEngine === 'system' || hasBackend === false) {
+      stopAllSamples();
+      window.setTimeout(() => {
+        if (voiceEngine === 'system' && selectedSystemVoice) {
+          speakWithSystemVoice(trimmed, selectedSystemVoice.voiceURI, 'preview');
+        } else {
+          speakPresetWithBrowserVoice(trimmed, selectedVoice, 'preview');
+        }
+      }, 50);
+      return;
+    }
+
+    if (
+      rawSynthesis &&
+      rawSynthesis.text === trimmed &&
+      rawSynthesis.voiceId === selectedVoice.id &&
+      rawSynthesis.styleId === selectedStyle.id
+    ) {
+      const key = `${trimmed}:${selectedVoice.id}:${selectedStyle.id}:${speed.toFixed(2)}:${pitchSemitones}`;
+      if (dspKeyRef.current !== key || !previewBlob) {
+        const processed = processSpeedAndPitch(
+          rawSynthesis.samples,
+          speed,
+          pitchSemitones,
+        );
+        const wavBlob = encodeWavFromFloat32(processed, rawSynthesis.sampleRate);
+        const peaks = computeWaveformPeaks(processed, 72);
+        const duration = processed.length / rawSynthesis.sampleRate;
+
+        dspKeyRef.current = key;
+        setProcessedSamples(processed);
+        setPreviewBlob(wavBlob);
+        setPreviewPeaks(peaks);
+        setPreviewDuration(duration);
+      }
+      setLastPreviewParams({
+        engine: 'neural',
+        text: trimmed,
+        voiceId: selectedVoice.id,
+        systemVoiceURI: selectedSystemVoiceURI,
+        styleId: selectedStyle.id,
+        speed,
+        pitchSemitones,
+      });
+      setAutoPlayTrigger((c) => c + 1);
+      return;
+    }
+
+    void handleGeneratePreview(true);
   };
 
   const buildOutputRecord = useCallback(async (): Promise<{
@@ -916,6 +1088,7 @@ export default function App() {
     setPreviewPeaks([]);
     setPreviewDuration(0);
     setSavedSignature(null);
+    setLastPreviewParams(null);
     setPreviewError(null);
     setEditorError(null);
     setEditorNotice('Campos limpiados. Listo para ingresar o importar un nuevo texto.');
@@ -1228,7 +1401,7 @@ export default function App() {
 
                     <button
                       type="button"
-                      onClick={handleGeneratePreview}
+                      onClick={() => void handleGeneratePreview(false)}
                       disabled={isGenerating || isExtractingFile || !text.trim()}
                       className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-indigo-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:bg-indigo-500 dark:text-slate-950 dark:hover:bg-indigo-400 whitespace-nowrap shrink-0"
                     >
@@ -1240,7 +1413,11 @@ export default function App() {
                       ) : voiceEngine === 'system' || hasBackend === false ? (
                         <>
                           <Play className="h-4 w-4" />
-                          {isPlayingSystemPreview ? 'Detener lectura' : 'Escuchar vista previa'}
+                          {isPlayingSystemPreview
+                            ? 'Detener lectura'
+                            : isPreviewStale
+                              ? 'Actualizar vista previa'
+                              : 'Escuchar vista previa'}
                         </>
                       ) : (
                         <>
@@ -1253,17 +1430,17 @@ export default function App() {
                 </section>
 
                 {/* Preview & Confirm Section */}
-                {isPreviewStale && !isGenerating && previewBlob && (
+                {isPreviewStale && !isGenerating && (
                   <div className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50/70 p-4 dark:border-amber-800 dark:bg-amber-950/30 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-xs font-medium text-amber-900 dark:text-amber-200">
-                      Has modificado el texto, la voz, la velocidad o el tono. Actualiza el previo para aplicarlos.
+                      Has modificado el texto, la voz, la velocidad o el tono. Actualiza el previo para escuchar los cambios.
                     </p>
                     <button
                       type="button"
-                      onClick={handleGeneratePreview}
+                      onClick={handleUpdatePreview}
                       className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-amber-700 whitespace-nowrap shrink-0"
                     >
-                      <Sparkles className="h-3.5 w-3.5" />
+                      <RotateCcw className="h-3.5 w-3.5" />
                       Actualizar previo
                     </button>
                   </div>
@@ -1285,13 +1462,16 @@ export default function App() {
                   errorMessage={previewError}
                   isSystemVoiceMode={voiceEngine === 'system'}
                   isStaticFallback={hasBackend === false && voiceEngine === 'neural'}
+                  isPreviewStale={isPreviewStale}
+                  autoPlayTrigger={autoPlayTrigger}
                   systemVoiceName={selectedSystemVoice?.name}
                   isPlayingSystemPreview={isPlayingSystemPreview}
                   onToggleSystemPreview={handleToggleSystemPreview}
                   onSwitchToNeural={() => setVoiceEngine('neural')}
                   onConfirmSave={handleConfirmSave}
                   onConfirmDownload={handleConfirmDownload}
-                  onRegenerate={handleGeneratePreview}
+                  onRegenerate={() => void handleGeneratePreview(true)}
+                  onUpdatePreview={handleUpdatePreview}
                 />
               </div>
 
@@ -1338,10 +1518,13 @@ export default function App() {
                       <div className="mt-3 flex flex-wrap items-center gap-1.5">
                         {(
                           [
+                            {id: 'all', label: 'Todas'},
                             {id: 'spanish', label: 'Español'},
+                            {id: 'female', label: 'Femeninas'},
+                            {id: 'male', label: 'Masculinas'},
+                            {id: 'favorites', label: `Favoritas (${neuralFavoriteCount})`},
                             {id: 'neural-hd', label: 'Neuronal HD'},
                             {id: 'multilingual', label: 'Multilingüe'},
-                            {id: 'all', label: 'Todas'},
                           ] as const
                         ).map((tab) => (
                           <button
@@ -1366,63 +1549,93 @@ export default function App() {
                       )}
 
                       <div className="mt-3 max-h-[320px] divide-y divide-slate-200 overflow-y-auto rounded-lg border border-slate-300 dark:divide-slate-800 dark:border-slate-700">
-                        {filteredVoices.map((voice) => {
-                          const active = voice.id === selectedVoiceId;
-                          const isPlayingSample = playingSampleId === voice.id;
-                          const isLoadingSample = loadingSampleId === voice.id;
+                        {filteredVoices.length === 0 ? (
+                          <div className="px-4 py-8 text-center text-xs text-slate-600 dark:text-slate-400">
+                            {voiceFilter === 'favorites'
+                              ? 'Aún no has marcado voces favoritas. Toca la estrella en cualquier voz para guardarla aquí.'
+                              : 'No hay voces que coincidan con este filtro.'}
+                          </div>
+                        ) : (
+                          filteredVoices.map((voice) => {
+                            const active = voice.id === selectedVoiceId;
+                            const isPlayingSample = playingSampleId === voice.id;
+                            const isLoadingSample = loadingSampleId === voice.id;
+                            const isFav = favoriteVoiceIds.includes(voice.id);
 
-                          return (
-                            <div
-                              key={voice.id}
-                              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors ${
-                                active
-                                  ? 'bg-indigo-50 dark:bg-indigo-950/45'
-                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                              }`}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => setSelectedVoiceId(voice.id)}
-                                className="min-w-0 flex-1 text-left focus-visible:outline-none"
+                            return (
+                              <div
+                                key={voice.id}
+                                className={`flex items-center justify-between gap-2 px-3.5 py-2.5 transition-colors ${
+                                  active
+                                    ? 'bg-indigo-50 dark:bg-indigo-950/45'
+                                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                                }`}
                               >
-                                <div className="flex items-center gap-2">
-                                  <span
-                                    className={`text-sm font-semibold ${
-                                      active
-                                        ? 'text-indigo-800 dark:text-indigo-200'
-                                        : 'text-slate-950 dark:text-slate-50'
-                                    }`}
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedVoiceId(voice.id)}
+                                  className="min-w-0 flex-1 text-left focus-visible:outline-none"
+                                >
+                                  <div className="flex items-center gap-2">
+                                    <span
+                                      className={`text-sm font-semibold ${
+                                        active
+                                          ? 'text-indigo-800 dark:text-indigo-200'
+                                          : 'text-slate-950 dark:text-slate-50'
+                                      }`}
+                                    >
+                                      {voice.name}
+                                    </span>
+                                    <span className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                                      {voice.engineLabel}
+                                    </span>
+                                  </div>
+                                  <p className="mt-0.5 truncate text-xs text-slate-700 dark:text-slate-300">
+                                    {voice.region} · {voice.gender} · {voice.toneDescriptor}
+                                  </p>
+                                </button>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleFavoriteVoice(voice.id)}
+                                    aria-label={
+                                      isFav
+                                        ? `Quitar de favoritos a ${voice.name}`
+                                        : `Agregar a favoritos a ${voice.name}`
+                                    }
+                                    className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-md border border-slate-300 bg-white text-amber-500 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700"
                                   >
-                                    {voice.name}
-                                  </span>
-                                  <span className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                                    {voice.engineLabel}
-                                  </span>
-                                </div>
-                                <p className="mt-0.5 truncate text-xs text-slate-700 dark:text-slate-300">
-                                  {voice.region} · {voice.gender} · {voice.toneDescriptor}
-                                </p>
-                              </button>
+                                    <Star
+                                      className={`h-3.5 w-3.5 ${
+                                        isFav
+                                          ? 'fill-amber-400 text-amber-500'
+                                          : 'text-slate-400 dark:text-slate-500'
+                                      }`}
+                                    />
+                                  </button>
 
-                              <button
-                                type="button"
-                                onClick={() => void handlePlayVoiceSample(voice)}
-                                disabled={isLoadingSample}
-                                aria-label={`Escuchar muestra de ${voice.name}`}
-                                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 disabled:opacity-60 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-                              >
-                                {isLoadingSample ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : isPlayingSample ? (
-                                  <Square className="h-3 w-3 fill-current text-indigo-700 dark:text-indigo-300" />
-                                ) : (
-                                  <Volume2 className="h-3.5 w-3.5" />
-                                )}
-                                <span>{isPlayingSample ? 'Detener' : 'Muestra'}</span>
-                              </button>
-                            </div>
-                          );
-                        })}
+                                  <button
+                                    type="button"
+                                    onClick={() => void handlePlayVoiceSample(voice)}
+                                    disabled={isLoadingSample}
+                                    aria-label={`Escuchar muestra de ${voice.name}`}
+                                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 disabled:opacity-60 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+                                  >
+                                    {isLoadingSample ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : isPlayingSample ? (
+                                      <Square className="h-3 w-3 fill-current text-indigo-700 dark:text-indigo-300" />
+                                    ) : (
+                                      <Volume2 className="h-3.5 w-3.5" />
+                                    )}
+                                    <span>{isPlayingSample ? 'Detener' : 'Muestra'}</span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
                       </div>
 
                       {/* Style Preset */}
@@ -1450,23 +1663,51 @@ export default function App() {
                     </>
                   ) : (
                     <div className="mt-3 space-y-3">
-                      <p className="text-xs text-slate-700 dark:text-slate-300">
-                        Voces instaladas en tu navegador y sistema operativo (priorizando español). Ideales para lectura rápida en vivo.
-                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            {id: 'all', label: 'Todas'},
+                            {id: 'spanish', label: 'Español'},
+                            {id: 'female', label: 'Femeninas'},
+                            {id: 'male', label: 'Masculinas'},
+                            {id: 'favorites', label: `Favoritas (${systemFavoriteCount})`},
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setSystemVoiceFilter(tab.id)}
+                            className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                              systemVoiceFilter === tab.id
+                                ? 'bg-indigo-700 text-white dark:bg-indigo-500 dark:text-slate-950'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
 
                       {systemVoices.length === 0 ? (
                         <div className="rounded-lg border border-slate-300 bg-slate-50 p-4 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300">
                           No se detectaron voces nativas en este navegador. Usa las voces Neuronales para generar y descargar MP3 o WAV.
                         </div>
+                      ) : filteredSystemVoices.length === 0 ? (
+                        <div className="rounded-lg border border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-400">
+                          {systemVoiceFilter === 'favorites'
+                            ? 'Aún no has marcado voces del sistema como favoritas.'
+                            : 'No hay voces del sistema que coincidan con este filtro.'}
+                        </div>
                       ) : (
                         <div className="max-h-[340px] divide-y divide-slate-200 overflow-y-auto rounded-lg border border-slate-300 dark:divide-slate-800 dark:border-slate-700">
-                          {systemVoices.map((sv) => {
+                          {filteredSystemVoices.map((sv) => {
                             const active = sv.voiceURI === selectedSystemVoiceURI;
                             const isPlaying = playingSystemURI === sv.voiceURI;
+                            const isFav = favoriteVoiceIds.includes(sv.voiceURI);
                             return (
                               <div
                                 key={sv.voiceURI}
-                                className={`flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors ${
+                                className={`flex items-center justify-between gap-2 px-3.5 py-2.5 transition-colors ${
                                   active
                                     ? 'bg-indigo-50 dark:bg-indigo-950/45'
                                     : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
@@ -1487,24 +1728,45 @@ export default function App() {
                                     {sv.name}
                                   </p>
                                   <p className="mt-0.5 truncate text-xs text-slate-700 dark:text-slate-300">
-                                    {sv.lang} ·{' '}
-                                    {sv.isNeuralHint ? 'Neuronal / Natural' : 'Estándar'} ·{' '}
-                                    {sv.localService ? 'Local' : 'En línea'}
+                                    {sv.lang}
+                                    {sv.gender !== 'unknown' ? ` · ${sv.gender}` : ''} ·{' '}
+                                    {sv.isNeuralHint ? 'Neuronal / Natural' : 'Estándar'}
                                   </p>
                                 </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() => handlePlaySystemSample(sv)}
-                                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-                                >
-                                  {isPlaying ? (
-                                    <Square className="h-3 w-3 fill-current text-indigo-700 dark:text-indigo-300" />
-                                  ) : (
-                                    <Volume2 className="h-3.5 w-3.5" />
-                                  )}
-                                  <span>{isPlaying ? 'Detener' : 'Muestra'}</span>
-                                </button>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleFavoriteVoice(sv.voiceURI)}
+                                    aria-label={
+                                      isFav
+                                        ? `Quitar de favoritos a ${sv.name}`
+                                        : `Agregar a favoritos a ${sv.name}`
+                                    }
+                                    className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-md border border-slate-300 bg-white text-amber-500 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700"
+                                  >
+                                    <Star
+                                      className={`h-3.5 w-3.5 ${
+                                        isFav
+                                          ? 'fill-amber-400 text-amber-500'
+                                          : 'text-slate-400 dark:text-slate-500'
+                                      }`}
+                                    />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePlaySystemSample(sv)}
+                                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+                                  >
+                                    {isPlaying ? (
+                                      <Square className="h-3 w-3 fill-current text-indigo-700 dark:text-indigo-300" />
+                                    ) : (
+                                      <Volume2 className="h-3.5 w-3.5" />
+                                    )}
+                                    <span>{isPlaying ? 'Detener' : 'Muestra'}</span>
+                                  </button>
+                                </div>
                               </div>
                             );
                           })}
@@ -1607,6 +1869,32 @@ export default function App() {
                       <span>0 Neutral</span>
                       <span>+6 Agudo</span>
                     </div>
+                  </div>
+
+                  {/* Apply / Update Preview Button right below Speed & Pitch */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/50">
+                    <span className="text-xs text-slate-700 dark:text-slate-300">
+                      {isPreviewStale
+                        ? 'Ajustes modificados: actualiza el previo para aplicarlos.'
+                        : 'Aplica velocidad y tono al previo de audio.'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isGenerating || isExtractingFile || !text.trim()}
+                      onClick={handleUpdatePreview}
+                      className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0 ${
+                        isPreviewStale
+                          ? 'bg-amber-600 text-white hover:bg-amber-700 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400'
+                          : 'bg-indigo-700 text-white hover:bg-indigo-800 dark:bg-indigo-500 dark:text-slate-950 dark:hover:bg-indigo-400'
+                      }`}
+                    >
+                      {isGenerating ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      )}
+                      {lastPreviewParams ? 'Actualizar previo' : 'Generar previo'}
+                    </button>
                   </div>
 
                   {/* Format Selector */}

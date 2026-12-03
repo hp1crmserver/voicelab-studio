@@ -19,6 +19,8 @@ interface AudioPreviewPlayerProps {
   errorMessage: string | null;
   isSystemVoiceMode: boolean;
   isStaticFallback?: boolean;
+  isPreviewStale?: boolean;
+  autoPlayTrigger?: number;
   systemVoiceName?: string;
   isPlayingSystemPreview?: boolean;
   onToggleSystemPreview?: () => void;
@@ -26,6 +28,7 @@ interface AudioPreviewPlayerProps {
   onConfirmSave: () => void;
   onConfirmDownload: () => void;
   onRegenerate: () => void;
+  onUpdatePreview: () => void;
 }
 
 export function AudioPreviewPlayer({
@@ -44,6 +47,8 @@ export function AudioPreviewPlayer({
   errorMessage,
   isSystemVoiceMode,
   isStaticFallback = false,
+  isPreviewStale = false,
+  autoPlayTrigger = 0,
   systemVoiceName,
   isPlayingSystemPreview,
   onToggleSystemPreview,
@@ -51,8 +56,10 @@ export function AudioPreviewPlayer({
   onConfirmSave,
   onConfirmDownload,
   onRegenerate,
+  onUpdatePreview,
 }: AudioPreviewPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const lastTriggerRef = useRef<number>(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [actualDuration, setActualDuration] = useState(durationSec);
@@ -79,6 +86,17 @@ export function AudioPreviewPlayer({
       URL.revokeObjectURL(url);
     };
   }, [previewBlob]);
+
+  useEffect(() => {
+    if (autoPlayTrigger > 0 && autoPlayTrigger !== lastTriggerRef.current && objectUrl && audioRef.current) {
+      lastTriggerRef.current = autoPlayTrigger;
+      const el = audioRef.current;
+      el.currentTime = 0;
+      el.play()
+        .then(() => setIsPlaying(true))
+        .catch(() => setIsPlaying(false));
+    }
+  }, [autoPlayTrigger, objectUrl]);
 
   useEffect(() => {
     const el = audioRef.current;
@@ -187,6 +205,19 @@ export function AudioPreviewPlayer({
               )}
             </button>
 
+            <button
+              type="button"
+              onClick={onUpdatePreview}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                isPreviewStale
+                  ? 'bg-amber-600 text-white hover:bg-amber-700 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400'
+                  : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {isPreviewStale ? 'Actualizar previo' : 'Regenerar'}
+            </button>
+
             {!isStaticFallback && (
               <button
                 type="button"
@@ -215,7 +246,8 @@ export function AudioPreviewPlayer({
                 Sintetizando vista previa de audio...
               </p>
               <p className="text-xs text-slate-700 dark:text-slate-300">
-                {voiceName} · {voiceEngineLabel} · {voiceRegion}
+                {voiceName} · {voiceEngineLabel} · {voiceRegion} · {speed.toFixed(2)}x ·{' '}
+                {pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st
               </p>
             </div>
           </div>
@@ -242,18 +274,28 @@ export function AudioPreviewPlayer({
   if (!previewBlob || !objectUrl) {
     return (
       <div className="rounded-xl border border-dashed border-slate-300 bg-white/80 p-5 dark:border-slate-700 dark:bg-slate-900/60">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               Vista previa de audio antes de confirmar
             </p>
             <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300">
-              Genera la vista previa para escuchar la locución, ajustar velocidad o tono en tiempo real y confirmar la descarga en {format.toUpperCase()}.
+              Genera la vista previa para escuchar la locución, ajustar velocidad o tono y confirmar la descarga en {format.toUpperCase()}.
             </p>
           </div>
-          <span className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0">
-            00:00 / 00:00
-          </span>
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+              00:00 / 00:00
+            </span>
+            <button
+              type="button"
+              onClick={onRegenerate}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+            >
+              <Play className="h-3.5 w-3.5" />
+              Generar previo
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -285,14 +327,27 @@ export function AudioPreviewPlayer({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onRegenerate}
-          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          Regenerar voz
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {isPreviewStale && (
+            <button
+              type="button"
+              onClick={onUpdatePreview}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-amber-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400 whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Actualizar previo
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onRegenerate}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Regenerar voz
+          </button>
+        </div>
       </div>
 
       {/* Player + Interactive Waveform */}

@@ -52,7 +52,27 @@ export function VoiceCatalogView({
     });
   }, [voices, filter, favoriteVoiceIds]);
 
-  const showSystem = filter === 'all' || filter === 'system';
+  const filteredSystemVoices = useMemo(() => {
+    if (filter === 'neural-hd' || filter === 'multilingual') return [];
+    return systemVoices.filter((sv) => {
+      if (filter === 'spanish') return sv.isSpanish;
+      if (filter === 'female') return sv.gender === 'Femenina';
+      if (filter === 'male') return sv.gender === 'Masculina';
+      if (filter === 'favorites') return favoriteVoiceIds.includes(sv.voiceURI);
+      return true;
+    });
+  }, [systemVoices, filter, favoriteVoiceIds]);
+
+  const showSystem =
+    filter === 'all' ||
+    filter === 'system' ||
+    filter === 'spanish' ||
+    filter === 'female' ||
+    filter === 'male' ||
+    filter === 'favorites';
+
+  const noMatches =
+    filteredNeural.length === 0 && (!showSystem || filteredSystemVoices.length === 0);
 
   return (
     <section className="space-y-8">
@@ -94,6 +114,21 @@ export function VoiceCatalogView({
           ))}
         </div>
       </div>
+
+      {noMatches && (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center dark:border-slate-700 dark:bg-slate-900">
+          <p className="text-sm font-semibold text-slate-950 dark:text-slate-50">
+            {filter === 'favorites'
+              ? 'Aún no tienes voces favoritas guardadas'
+              : 'No se encontraron voces con este filtro'}
+          </p>
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+            {filter === 'favorites'
+              ? 'Toca el ícono de estrella en cualquier voz para agregarla a tus favoritas.'
+              : 'Prueba con otro filtro para explorar las voces disponibles.'}
+          </p>
+        </div>
+      )}
 
       {filteredNeural.length > 0 && (
         <div className="space-y-4">
@@ -204,7 +239,7 @@ export function VoiceCatalogView({
         </div>
       )}
 
-      {showSystem && (
+      {showSystem && (filter === 'system' || filter === 'all' || filteredSystemVoices.length > 0) && (
         <div className="space-y-4">
           <div className="flex items-baseline justify-between gap-4 border-b border-slate-200 pb-2 dark:border-slate-800">
             <div>
@@ -216,20 +251,21 @@ export function VoiceCatalogView({
               </p>
             </div>
             <span className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-400">
-              {systemVoices.length} disponibles
+              {filteredSystemVoices.length} disponibles
             </span>
           </div>
 
-          {systemVoices.length === 0 ? (
+          {filteredSystemVoices.length === 0 ? (
             <div className="rounded-xl border border-slate-300 bg-white p-6 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-              Tu navegador no reportó voces locales adicionales en este momento. Todas las voces neuronales de estudio arriba están disponibles con descarga MP3/WAV.
+              Tu navegador no reportó voces locales que coincidan con este filtro. Todas las voces neuronales de estudio arriba están disponibles con descarga MP3/WAV.
             </div>
           ) : (
             <div className="divide-y divide-slate-200 rounded-xl border border-slate-300 bg-white dark:divide-slate-800 dark:border-slate-700 dark:bg-slate-900">
-              {systemVoices.map((sv) => {
+              {filteredSystemVoices.map((sv) => {
                 const isSelected =
                   selectedEngine === 'system' && sv.voiceURI === selectedSystemVoiceURI;
                 const isPlaying = playingSystemURI === sv.voiceURI;
+                const isFav = favoriteVoiceIds.includes(sv.voiceURI);
                 return (
                   <div
                     key={sv.voiceURI}
@@ -238,11 +274,31 @@ export function VoiceCatalogView({
                     }`}
                   >
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-slate-950 dark:text-slate-50">
-                        {sv.name}
-                      </p>
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-slate-950 dark:text-slate-50">
+                          {sv.name}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => onToggleFavorite(sv.voiceURI)}
+                          aria-label={isFav ? `Quitar de favoritos a ${sv.name}` : `Marcar como favorita a ${sv.name}`}
+                          className="text-amber-500 hover:scale-110 transition-transform focus:outline-none shrink-0"
+                        >
+                          <Star
+                            className={`h-3.5 w-3.5 ${
+                              isFav ? 'fill-amber-400 text-amber-500' : 'text-slate-400 dark:text-slate-600'
+                            }`}
+                          />
+                        </button>
+                      </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                         <span className="font-mono">{sv.lang}</span>
+                        {sv.gender !== 'unknown' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{sv.gender}</span>
+                          </>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span>{sv.isNeuralHint ? 'Neuronal / Natural' : 'Estándar del sistema'}</span>
                         <span aria-hidden="true">·</span>

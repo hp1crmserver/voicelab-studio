@@ -26,6 +26,7 @@ export interface SystemVoiceItem {
   localService: boolean;
   isSpanish: boolean;
   isNeuralHint: boolean;
+  gender: 'Femenina' | 'Masculina' | 'unknown';
 }
 
 export interface StylePreset {
