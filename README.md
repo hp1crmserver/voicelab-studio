@@ -54,13 +54,19 @@ El repositorio incluye un flujo de **GitHub Actions** (`.github/workflows/ci.yml
 
 ## Opciones de despliegue desde GitHub
 
-### 1. Render (Blueprint automático)
-El archivo `render.yaml` permite desplegar directamente conectando tu repositorio de GitHub en Render:
-- **Build Command**: `npm ci && npm run build`
+### 1. GitHub Pages (automático con GitHub Actions)
+El flujo `.github/workflows/pages.yml` compila automáticamente el frontend (`npx vite build --base=./`) y genera `404.html` para evitar errores **404 Page not found**:
+1. En tu repositorio de GitHub ve a **Settings → Pages**.
+2. En **Build and deployment → Source**, selecciona **GitHub Actions**.
+3. Al hacer `git push`, el sitio se publicará automáticamente. *(Nota: GitHub Pages es alojamiento estático; las voces neuronales de estudio y la extracción de PDF/DOCX requieren el servidor Node.js en Render o Docker).*
+
+### 2. Render (Blueprint full-stack automático)
+El archivo `render.yaml` permite desplegar el frontend y el servidor Node.js directamente conectando tu repositorio de GitHub en Render:
+- **Build Command**: `npm install && npm run build`
 - **Start Command**: `NODE_ENV=production npm start`
 - Agrega la variable secreta `GEMINI_API_KEY` en el panel de entorno.
 
-### 2. Railway / Fly.io / Cloud Run (Docker)
+### 3. Railway / Fly.io / Cloud Run (Docker full-stack)
 El archivo `Dockerfile` construye una imagen lista para producción sobre `node:22-slim`:
 
 ```bash

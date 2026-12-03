@@ -330,6 +330,12 @@ export async function parseImportedTextFile(
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({filename: file.name, fileBase64}),
     });
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      throw new Error(
+        'La extracción automática de PDF y DOCX requiere el servidor Node.js activo. En alojamiento estático puedes importar .txt, .md, .srt, .vtt, .html, .csv o .json.',
+      );
+    }
     const data = await res.json();
     if (!res.ok) {
       throw new Error(data.error || 'No se pudo extraer texto del documento.');

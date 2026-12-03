@@ -396,7 +396,11 @@ async function startServer() {
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    process.env.npm_lifecycle_event === 'start';
+
+  if (!isProduction) {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
       server: {middlewareMode: true},
@@ -411,7 +415,9 @@ async function startServer() {
       if (fs.existsSync(indexPath)) {
         res.sendFile(indexPath);
       } else {
-        res.status(404).send('Build not found');
+        res
+          .status(404)
+          .send('No se encontró dist/index.html. Ejecuta "npm run build" antes de iniciar en producción.');
       }
     });
   }

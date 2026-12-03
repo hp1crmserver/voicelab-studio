@@ -325,6 +325,12 @@ export default function App() {
             modelTier: voice.engineTier,
           }),
         });
+        const contentType = response.headers.get('content-type') ?? '';
+        if (!contentType.includes('application/json')) {
+          throw new Error(
+            'Las muestras neuronales requieren el servidor Node.js activo. Cambia a la pestaña "Sistema" para escuchar las voces del navegador.',
+          );
+        }
         const data = await response.json();
         if (!response.ok || !data.audioBase64) {
           throw new Error(data.error || 'No se pudo cargar la muestra de voz.');
@@ -460,6 +466,13 @@ export default function App() {
           modelTier: selectedVoice.engineTier,
         }),
       });
+
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(
+          'Las voces neuronales de estudio requieren el servidor Node.js (npm start / Render / Docker). Si estás en GitHub Pages estático, cambia a "Sistema" en el panel de voces para previsualizar en vivo.',
+        );
+      }
 
       const data = await response.json();
       if (!response.ok || !data.audioBase64) {
