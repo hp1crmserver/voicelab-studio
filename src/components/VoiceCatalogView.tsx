@@ -1,4 +1,4 @@
-import {ArrowRight, Loader2, Play, Square, Volume2} from 'lucide-react';
+import {Star, Volume2, Play, Square, Loader2, ArrowRight} from 'lucide-react';
 import {useMemo, useState} from 'react';
 import type {SystemVoiceItem, VoicePreset} from '../data/voices';
 
@@ -8,11 +8,13 @@ interface VoiceCatalogViewProps {
   selectedEngine: 'neural' | 'system';
   selectedVoiceId: string;
   selectedSystemVoiceURI: string;
+  favoriteVoiceIds: string[];
   playingSampleId: string | null;
   loadingSampleId: string | null;
   playingSystemURI: string | null;
   onPlaySample: (voice: VoicePreset) => void;
   onSelectAndUse: (voice: VoicePreset) => void;
+  onToggleFavorite: (voiceId: string) => void;
   onPlaySystemSample: (voice: SystemVoiceItem) => void;
   onSelectSystemAndUse: (voice: SystemVoiceItem) => void;
 }
@@ -23,15 +25,19 @@ export function VoiceCatalogView({
   selectedEngine,
   selectedVoiceId,
   selectedSystemVoiceURI,
+  favoriteVoiceIds,
   playingSampleId,
   loadingSampleId,
   playingSystemURI,
   onPlaySample,
   onSelectAndUse,
+  onToggleFavorite,
   onPlaySystemSample,
   onSelectSystemAndUse,
 }: VoiceCatalogViewProps) {
-  const [filter, setFilter] = useState<'all' | 'spanish' | 'neural-hd' | 'multilingual' | 'system'>('all');
+  const [filter, setFilter] = useState<
+    'all' | 'spanish' | 'neural-hd' | 'multilingual' | 'female' | 'male' | 'favorites' | 'system'
+  >('all');
 
   const filteredNeural = useMemo(() => {
     if (filter === 'system') return [];
@@ -39,9 +45,12 @@ export function VoiceCatalogView({
       if (filter === 'spanish') return v.category === 'spanish';
       if (filter === 'multilingual') return v.category === 'multilingual';
       if (filter === 'neural-hd') return v.engineTier === 'pro';
+      if (filter === 'female') return v.gender === 'Femenina';
+      if (filter === 'male') return v.gender === 'Masculina';
+      if (filter === 'favorites') return favoriteVoiceIds.includes(v.id);
       return true;
     });
-  }, [voices, filter]);
+  }, [voices, filter, favoriteVoiceIds]);
 
   const showSystem = filter === 'all' || filter === 'system';
 
@@ -53,7 +62,7 @@ export function VoiceCatalogView({
             Catálogo completo de voces
           </h1>
           <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">
-            Explora todas las voces neuronales de estudio (descargables en MP3/WAV) y las voces estándar/neuronales detectadas en tu sistema.
+            Filtra por género (Femenina / Masculina), marca tus favoritas, escucha muestras de estudio y selecciona la voz ideal.
           </p>
         </div>
 
@@ -62,6 +71,9 @@ export function VoiceCatalogView({
             [
               {id: 'all', label: 'Todas'},
               {id: 'spanish', label: 'Español'},
+              {id: 'female', label: 'Femeninas'},
+              {id: 'male', label: 'Masculinas'},
+              {id: 'favorites', label: `Favoritas (${favoriteVoiceIds.length})`},
               {id: 'neural-hd', label: 'Neuronal HD'},
               {id: 'multilingual', label: 'Multilingüe'},
               {id: 'system', label: `Sistema (${systemVoices.length})`},
@@ -99,6 +111,7 @@ export function VoiceCatalogView({
               const isSelected = selectedEngine === 'neural' && voice.id === selectedVoiceId;
               const isPlaying = playingSampleId === voice.id;
               const isLoading = loadingSampleId === voice.id;
+              const isFav = favoriteVoiceIds.includes(voice.id);
 
               return (
                 <div
@@ -112,9 +125,23 @@ export function VoiceCatalogView({
                   <div>
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <h3 className="text-base font-semibold text-slate-950 dark:text-slate-50">
-                          {voice.name}
-                        </h3>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-base font-semibold text-slate-950 dark:text-slate-50">
+                            {voice.name}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => onToggleFavorite(voice.id)}
+                            aria-label={isFav ? `Quitar de favoritos a ${voice.name}` : `Marcar como favorita a ${voice.name}`}
+                            className="text-amber-500 hover:scale-110 transition-transform focus:outline-none"
+                          >
+                            <Star
+                              className={`h-4 w-4 ${
+                                isFav ? 'fill-amber-400 text-amber-500' : 'text-slate-400 dark:text-slate-600'
+                              }`}
+                            />
+                          </button>
+                        </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300">
                           <span className="font-medium text-indigo-700 dark:text-indigo-300">
                             {voice.engineLabel}
@@ -122,7 +149,7 @@ export function VoiceCatalogView({
                           <span aria-hidden="true">·</span>
                           <span>{voice.region}</span>
                           <span aria-hidden="true">·</span>
-                          <span>{voice.gender}</span>
+                          <span className="font-medium text-slate-800 dark:text-slate-200">{voice.gender}</span>
                         </div>
                       </div>
                       <Volume2 className="h-4 w-4 text-slate-500 dark:text-slate-400 shrink-0" />

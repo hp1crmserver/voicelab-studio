@@ -164,12 +164,35 @@ export default function App() {
   const [voiceEngine, setVoiceEngine] = useState<'neural' | 'system'>('neural');
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>(VOICE_PRESETS[0].id);
   const [voiceFilter, setVoiceFilter] = useState<
-    'all' | 'spanish' | 'neural-hd' | 'multilingual'
+    'all' | 'spanish' | 'neural-hd' | 'multilingual' | 'female' | 'male' | 'favorites'
   >('spanish');
   const [selectedStyleId, setSelectedStyleId] = useState<string>(STYLE_PRESETS[0].id);
   const [speed, setSpeed] = useState<number>(1.0);
   const [pitchSemitones, setPitchSemitones] = useState<number>(0);
   const [format, setFormat] = useState<AudioFormat>('mp3');
+
+  // Favorite voices persistence
+  const [favoriteVoiceIds, setFavoriteVoiceIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const saved = localStorage.getItem('voicelab_favorites');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('voicelab_favorites', JSON.stringify(favoriteVoiceIds));
+    } catch {}
+  }, [favoriteVoiceIds]);
+
+  const toggleFavoriteVoice = (voiceId: string) => {
+    setFavoriteVoiceIds((prev) =>
+      prev.includes(voiceId) ? prev.filter((id) => id !== voiceId) : [...prev, voiceId],
+    );
+  };
 
   // Backend availability detection (supports full-stack Node.js AND static GitHub Pages)
   const [hasBackend, setHasBackend] = useState<boolean | null>(null);
@@ -1231,9 +1254,19 @@ export default function App() {
 
                 {/* Preview & Confirm Section */}
                 {isPreviewStale && !isGenerating && previewBlob && (
-                  <p className="px-1 text-xs font-medium text-amber-800 dark:text-amber-300">
-                    Modificaste el texto, la voz o el estilo desde la última síntesis. Haz clic en “Actualizar vista previa” para escuchar los cambios.
-                  </p>
+                  <div className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50/70 p-4 dark:border-amber-800 dark:bg-amber-950/30 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs font-medium text-amber-900 dark:text-amber-200">
+                      Has modificado el texto, la voz, la velocidad o el tono. Actualiza el previo para aplicarlos.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleGeneratePreview}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-amber-700 whitespace-nowrap shrink-0"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Actualizar previo
+                    </button>
+                  </div>
                 )}
 
                 <AudioPreviewPlayer
@@ -1710,6 +1743,7 @@ export default function App() {
             selectedEngine={voiceEngine}
             selectedVoiceId={selectedVoiceId}
             selectedSystemVoiceURI={selectedSystemVoiceURI}
+            favoriteVoiceIds={favoriteVoiceIds}
             playingSampleId={playingSampleId}
             loadingSampleId={loadingSampleId}
             playingSystemURI={playingSystemURI}
@@ -1719,6 +1753,7 @@ export default function App() {
               setSelectedVoiceId(voice.id);
               setActiveTab('studio');
             }}
+            onToggleFavorite={toggleFavoriteVoice}
             onPlaySystemSample={handlePlaySystemSample}
             onSelectSystemAndUse={(sv) => {
               setVoiceEngine('system');
