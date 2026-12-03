@@ -18,6 +18,7 @@ interface AudioPreviewPlayerProps {
   isSavedToHistory: boolean;
   errorMessage: string | null;
   isSystemVoiceMode: boolean;
+  isStaticFallback?: boolean;
   systemVoiceName?: string;
   isPlayingSystemPreview?: boolean;
   onToggleSystemPreview?: () => void;
@@ -42,6 +43,7 @@ export function AudioPreviewPlayer({
   isSavedToHistory,
   errorMessage,
   isSystemVoiceMode,
+  isStaticFallback = false,
   systemVoiceName,
   isPlayingSystemPreview,
   onToggleSystemPreview,
@@ -143,20 +145,26 @@ export function AudioPreviewPlayer({
     );
   }
 
-  if (isSystemVoiceMode) {
+  if (isSystemVoiceMode || isStaticFallback) {
     return (
       <div className="rounded-xl border border-slate-300 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-sm font-semibold text-slate-950 dark:text-slate-50">
-              Vista previa con voz del sistema
+              {isStaticFallback
+                ? 'Reproducción directa en el navegador'
+                : 'Vista previa con voz del sistema'}
             </h3>
             <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300">
-              {systemVoiceName || 'Voz local del navegador'} · {speed.toFixed(2)}x ·{' '}
-              {pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st
+              {isStaticFallback
+                ? `${voiceName} (${voiceRegion})`
+                : systemVoiceName || 'Voz local del navegador'}{' '}
+              · {speed.toFixed(2)}x · {pitchSemitones > 0 ? `+${pitchSemitones}` : pitchSemitones} st
             </p>
             <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
-              Las voces nativas del sistema se reproducen en directo en el navegador. Para descargar archivo MP3 o WAV, cambia a una voz neuronal de estudio.
+              {isStaticFallback
+                ? 'Modo navegador activo: reproduce el texto en vivo con las voces instaladas en tu dispositivo. Para exportar archivos MP3 o WAV, ejecuta la app con el servidor Node.js.'
+                : 'Las voces nativas del sistema se reproducen en directo en el navegador. Para descargar archivo MP3 o WAV, cambia a una voz neuronal de estudio.'}
             </p>
           </div>
 
@@ -179,13 +187,15 @@ export function AudioPreviewPlayer({
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={onSwitchToNeural}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-            >
-              Usar voz neuronal (MP3/WAV)
-            </button>
+            {!isStaticFallback && (
+              <button
+                type="button"
+                onClick={onSwitchToNeural}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+              >
+                Usar voz neuronal (MP3/WAV)
+              </button>
+            )}
           </div>
         </div>
       </div>

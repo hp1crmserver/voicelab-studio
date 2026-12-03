@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   ClipboardPaste,
   Download,
   Eraser,
@@ -127,6 +128,24 @@ export default function App() {
   const [speed, setSpeed] = useState<number>(1.0);
   const [pitchSemitones, setPitchSemitones] = useState<number>(0);
   const [format, setFormat] = useState<AudioFormat>('mp3');
+
+  // Backend availability detection (supports full-stack Node.js AND static GitHub Pages)
+  const [hasBackend, setHasBackend] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/health')
+      .then((res) => {
+        const ct = res.headers.get('content-type') ?? '';
+        if (active) setHasBackend(res.ok && ct.includes('application/json'));
+      })
+      .catch(() => {
+        if (active) setHasBackend(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Browser/OS System voices
   const [systemVoices, setSystemVoices] = useState<SystemVoiceItem[]>([]);
@@ -301,6 +320,79 @@ export default function App() {
     setIsPlayingSystemPreview(false);
   }, []);
 
+  const findMatchingBrowserVoice = useCallback((preset: VoicePreset): SpeechSynthesisVoice | undefined => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return undefined;
+    const all = window.speechSynthesis.getVoices();
+    if (all.length === 0) return undefined;
+
+    const targetLang = preset.langCode.toLowerCase();
+    const baseLang = targetLang.split('-')[0];
+
+    const exactMatches = all.filter((v) => v.lang.toLowerCase() === targetLang);
+    if (exactMatches.length > 0) return exactMatches[0];
+
+    const baseMatches = all.filter((v) => v.lang.toLowerCase().startsWith(baseLang));
+    if (baseMatches.length > 0) return baseMatches[0];
+
+    const spanishFallback = all.find((v) => v.lang.toLowerCase().startsWith('es'));
+    return spanishFallback ?? all[0];
+  }, []);
+
+  const speakPresetWithBrowserVoice = useCallback(
+    (spokenText: string, preset: VoicePreset, mode: 'sample' | 'preview') => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        setSampleError('Tu navegador no admite síntesis de voz local.');
+        return;
+      }
+
+      const wasSpeaking =
+        window.speechSynthesis.speaking || window.speechSynthesis.pending;
+      stopAllSamples();
+
+      const startSpeech = () => {
+        const matched = findMatchingBrowserVoice(preset);
+        const utterance = new SpeechSynthesisUtterance(spokenText);
+        if (matched) {
+          utterance.voice = matched;
+          utterance.lang = matched.lang;
+        } else {
+          utterance.lang = preset.langCode;
+        }
+
+        const genderBias = preset.gender === 'Masculina' ? -0.1 : 0.06;
+        utterance.rate = mode === 'preview' ? Math.max(0.5, Math.min(2, speed)) : 1.0;
+        utterance.pitch =
+          mode === 'preview'
+            ? Math.max(0.5, Math.min(2, 1 + pitchSemitones * 0.065 + genderBias))
+            : Math.max(0.5, Math.min(2, 1 + genderBias));
+
+        utterance.onend = () => {
+          setPlayingSampleId(null);
+          setIsPlayingSystemPreview(false);
+        };
+        utterance.onerror = () => {
+          setPlayingSampleId(null);
+          setIsPlayingSystemPreview(false);
+        };
+
+        if (mode === 'sample') {
+          setPlayingSampleId(preset.id);
+        } else {
+          setIsPlayingSystemPreview(true);
+        }
+
+        window.speechSynthesis.speak(utterance);
+      };
+
+      if (wasSpeaking) {
+        window.setTimeout(startSpeech, 40);
+      } else {
+        startSpeech();
+      }
+    },
+    [findMatchingBrowserVoice, pitchSemitones, speed, stopAllSamples],
+  );
+
   const handlePlayVoiceSample = async (voice: VoicePreset) => {
     setSampleError(null);
 
@@ -310,6 +402,11 @@ export default function App() {
     }
 
     stopAllSamples();
+
+    if (hasBackend === false) {
+      speakPresetWithBrowserVoice(voice.sampleText, voice, 'sample');
+      return;
+    }
 
     try {
       let blob = sampleCacheRef.current.get(voice.id);
@@ -326,10 +423,11 @@ export default function App() {
           }),
         });
         const contentType = response.headers.get('content-type') ?? '';
-        if (!contentType.includes('application/json')) {
-          throw new Error(
-            'Las muestras neuronales requieren el servidor Node.js activo. Cambia a la pestaña "Sistema" para escuchar las voces del navegador.',
-          );
+        if (response.status === 404 || !contentType.includes('application/json')) {
+          setHasBackend(false);
+          setLoadingSampleId(null);
+          speakPresetWithBrowserVoice(voice.sampleText, voice, 'sample');
+          return;
         }
         const data = await response.json();
         if (!response.ok || !data.audioBase64) {
@@ -377,37 +475,46 @@ export default function App() {
       return;
     }
 
+    const wasSpeaking =
+      window.speechSynthesis.speaking || window.speechSynthesis.pending;
     stopAllSamples();
 
-    const nativeVoices = window.speechSynthesis.getVoices();
-    const targetVoice = nativeVoices.find((v) => v.voiceURI === voiceURI);
-    const utterance = new SpeechSynthesisUtterance(spokenText);
-    if (targetVoice) {
-      utterance.voice = targetVoice;
-      utterance.lang = targetVoice.lang;
-    } else {
-      utterance.lang = 'es-ES';
-    }
-    utterance.rate = Math.max(0.5, Math.min(2, speed));
-    // Map -6..+6 semitones smoothly to Web Speech pitch 0.65..1.45
-    utterance.pitch = Math.max(0.5, Math.min(2, 1 + pitchSemitones * 0.065));
+    const startSpeech = () => {
+      const nativeVoices = window.speechSynthesis.getVoices();
+      const targetVoice = nativeVoices.find((v) => v.voiceURI === voiceURI);
+      const utterance = new SpeechSynthesisUtterance(spokenText);
+      if (targetVoice) {
+        utterance.voice = targetVoice;
+        utterance.lang = targetVoice.lang;
+      } else {
+        utterance.lang = 'es-ES';
+      }
+      utterance.rate = Math.max(0.5, Math.min(2, speed));
+      utterance.pitch = Math.max(0.5, Math.min(2, 1 + pitchSemitones * 0.065));
 
-    utterance.onend = () => {
-      setPlayingSystemURI(null);
-      setIsPlayingSystemPreview(false);
+      utterance.onend = () => {
+        setPlayingSystemURI(null);
+        setIsPlayingSystemPreview(false);
+      };
+      utterance.onerror = () => {
+        setPlayingSystemURI(null);
+        setIsPlayingSystemPreview(false);
+      };
+
+      if (mode === 'sample') {
+        setPlayingSystemURI(voiceURI);
+      } else {
+        setIsPlayingSystemPreview(true);
+      }
+
+      window.speechSynthesis.speak(utterance);
     };
-    utterance.onerror = () => {
-      setPlayingSystemURI(null);
-      setIsPlayingSystemPreview(false);
-    };
 
-    if (mode === 'sample') {
-      setPlayingSystemURI(voiceURI);
+    if (wasSpeaking) {
+      window.setTimeout(startSpeech, 40);
     } else {
-      setIsPlayingSystemPreview(true);
+      startSpeech();
     }
-
-    window.speechSynthesis.speak(utterance);
   };
 
   const handlePlaySystemSample = (sv: SystemVoiceItem) => {
@@ -423,11 +530,21 @@ export default function App() {
       setPreviewError('Escribe o importa texto antes de escuchar la vista previa.');
       return;
     }
+    setPreviewError(null);
+
+    if (voiceEngine === 'neural') {
+      if (isPlayingSystemPreview) {
+        stopAllSamples();
+      } else {
+        speakPresetWithBrowserVoice(trimmed, selectedVoice, 'preview');
+      }
+      return;
+    }
+
     if (!selectedSystemVoice) {
       setSampleError('No hay voces del sistema disponibles.');
       return;
     }
-    setPreviewError(null);
     speakWithSystemVoice(trimmed, selectedSystemVoice.voiceURI, 'preview');
   };
 
@@ -446,6 +563,16 @@ export default function App() {
 
     if (voiceEngine === 'system') {
       handleToggleSystemPreview();
+      return;
+    }
+
+    if (hasBackend === false) {
+      setPreviewError(null);
+      if (isPlayingSystemPreview) {
+        stopAllSamples();
+      } else {
+        speakPresetWithBrowserVoice(trimmed, selectedVoice, 'preview');
+      }
       return;
     }
 
@@ -468,10 +595,11 @@ export default function App() {
       });
 
       const contentType = response.headers.get('content-type') ?? '';
-      if (!contentType.includes('application/json')) {
-        throw new Error(
-          'Las voces neuronales de estudio requieren el servidor Node.js (npm start / Render / Docker). Si estás en GitHub Pages estático, cambia a "Sistema" en el panel de voces para previsualizar en vivo.',
-        );
+      if (response.status === 404 || !contentType.includes('application/json')) {
+        setHasBackend(false);
+        setIsGenerating(false);
+        speakPresetWithBrowserVoice(trimmed, selectedVoice, 'preview');
+        return;
       }
 
       const data = await response.json();
@@ -700,13 +828,21 @@ export default function App() {
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="sticky top-0 z-30 border-b border-slate-300/90 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-[#070B14]/95">
         <div className="mx-auto flex max-w-[1360px] items-center justify-between gap-8 px-4 py-3 sm:px-6 lg:px-8">
-          {/* Zone 1: Single-line brand wordmark */}
+          {/* Zone 1: Brand icon, single-line wordmark, and v1.0 */}
           <button
             type="button"
             onClick={() => setActiveTab('studio')}
-            className="font-display text-lg font-bold tracking-tight text-slate-950 dark:text-slate-50 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-600"
+            className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-600"
           >
-            VoiceLab-studio
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-700 text-white dark:bg-indigo-500 dark:text-slate-950">
+              <AudioLines className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <span className="font-display text-lg font-bold tracking-tight text-slate-950 dark:text-slate-50">
+              VoiceLab-studio
+            </span>
+            <span className="font-mono text-xs font-medium text-slate-500 dark:text-slate-400">
+              v1.0
+            </span>
           </button>
 
           {/* Zone 2: Clean single-line text nav links */}
@@ -978,10 +1114,10 @@ export default function App() {
                           <Loader2 className="h-4 w-4 animate-spin" />
                           Generando vista previa...
                         </>
-                      ) : voiceEngine === 'system' ? (
+                      ) : voiceEngine === 'system' || hasBackend === false ? (
                         <>
                           <Play className="h-4 w-4" />
-                          {isPlayingSystemPreview ? 'Detener lectura' : 'Escuchar con voz del sistema'}
+                          {isPlayingSystemPreview ? 'Detener lectura' : 'Escuchar vista previa'}
                         </>
                       ) : (
                         <>
@@ -1015,6 +1151,7 @@ export default function App() {
                   isSavedToHistory={isSavedToHistory}
                   errorMessage={previewError}
                   isSystemVoiceMode={voiceEngine === 'system'}
+                  isStaticFallback={hasBackend === false && voiceEngine === 'neural'}
                   systemVoiceName={selectedSystemVoice?.name}
                   isPlayingSystemPreview={isPlayingSystemPreview}
                   onToggleSystemPreview={handleToggleSystemPreview}
