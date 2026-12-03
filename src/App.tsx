@@ -941,7 +941,7 @@ export default function App() {
               VoiceLab-studio
             </span>
             <span className="font-mono text-xs font-medium text-slate-500 dark:text-slate-400">
-              v1.0
+              v1.1
             </span>
           </button>
 
