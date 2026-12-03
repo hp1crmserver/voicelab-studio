@@ -1,4 +1,5 @@
 import {Mp3Encoder} from '@breezystack/lamejs';
+import {apiUrl} from './api';
 
 export interface DecodedWav {
   samples: Float32Array;
@@ -325,7 +326,7 @@ export async function parseImportedTextFile(
     }
     const buf = await file.arrayBuffer();
     const fileBase64 = arrayBufferToBase64(buf);
-    const res = await fetch('/api/extract-text', {
+    const res = await fetch(apiUrl('/api/extract-text'), {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({filename: file.name, fileBase64}),

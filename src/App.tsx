@@ -44,6 +44,7 @@ import {
   parseImportedTextFile,
   processSpeedAndPitch,
 } from './utils/audioProcessor';
+import {apiUrl} from './utils/api';
 import {
   clearAllHistory,
   deleteHistoryItem,
@@ -53,6 +54,47 @@ import {
   triggerAudioDownload,
   type HistoryRecord,
 } from './utils/historyStore';
+
+const FEMALE_VOICE_TOKENS = [
+  'sofia', 'sofía', 'carmen', 'camila', 'valentina', 'mariana', 'valeria',
+  'lucia', 'lucía', 'elena', 'claire', 'camille', 'helena', 'laura', 'sabina',
+  'monica', 'mónica', 'paulina', 'dalia', 'paloma', 'francisca', 'salome',
+  'salomé', 'maria', 'maría', 'andrea', 'conchita', 'penelope', 'penélope',
+  'lupe', 'mia', 'mía', 'catalina', 'ximena', 'elvira', 'estrella', 'triana',
+  'vera', 'abril', 'lia', 'lía', 'isabela', 'isabella', 'fernanda', 'gabriela',
+  'paola', 'victoria', 'marisol', 'angela', 'ángela', 'rosa', 'clara', 'ana',
+  'sara', 'lola', 'zira', 'hazel', 'susan', 'samantha', 'karen', 'serena',
+  'kate', 'libby', 'sonia', 'jenny', 'aria', 'emma', 'olivia', 'ava', 'denise',
+  'eloise', 'éloïse', 'thalita', 'female', 'mujer', 'femenin',
+];
+
+const MALE_VOICE_TOKENS = [
+  'alejandro', 'javier', 'mateo', 'tomas', 'tomás', 'diego', 'sebastian',
+  'sebastián', 'marcus', 'lucas', 'pablo', 'jorge', 'raul', 'raúl', 'alvaro',
+  'álvaro', 'eloy', 'enrique', 'miguel', 'juan', 'carlos', 'andres', 'andrés',
+  'gonzalo', 'emilio', 'antonio', 'sergio', 'manuel', 'fernando', 'david',
+  'mark', 'george', 'daniel', 'ryan', 'guy', 'christopher', 'eric', 'brian',
+  'liam', 'arnau', 'nil', 'teo', 'ramon', 'ramón', 'santiago', 'rodrigo',
+  'gerardo', 'salomon', 'salomón', 'alberto', 'ivan', 'iván', 'henri',
+  'jerome', 'jérôme', 'fabio', 'male', 'hombre', 'masculin',
+];
+
+function detectBrowserVoiceGender(
+  name: string,
+): 'Femenina' | 'Masculina' | 'unknown' {
+  const lower = name.toLowerCase();
+  const words = lower.split(/[^a-záéíóúüñç]+/).filter(Boolean);
+  for (const token of FEMALE_VOICE_TOKENS) {
+    if (words.includes(token)) return 'Femenina';
+  }
+  for (const token of MALE_VOICE_TOKENS) {
+    if (words.includes(token)) return 'Masculina';
+  }
+  if (lower.includes('google español') && !lower.includes('estados unidos')) {
+    return 'Femenina';
+  }
+  return 'unknown';
+}
 
 type ActiveTab = 'studio' | 'voices' | 'history';
 
@@ -134,7 +176,7 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/health')
+    fetch(apiUrl('/api/health'))
       .then((res) => {
         const ct = res.headers.get('content-type') ?? '';
         if (active) setHasBackend(res.ok && ct.includes('application/json'));
@@ -320,23 +362,66 @@ export default function App() {
     setIsPlayingSystemPreview(false);
   }, []);
 
-  const findMatchingBrowserVoice = useCallback((preset: VoicePreset): SpeechSynthesisVoice | undefined => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return undefined;
-    const all = window.speechSynthesis.getVoices();
-    if (all.length === 0) return undefined;
+  const findMatchingBrowserVoice = useCallback(
+    (
+      preset: VoicePreset,
+    ): {voice: SpeechSynthesisVoice | undefined; genderMatched: boolean} => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        return {voice: undefined, genderMatched: false};
+      }
+      const all = window.speechSynthesis.getVoices();
+      if (all.length === 0) return {voice: undefined, genderMatched: false};
 
-    const targetLang = preset.langCode.toLowerCase();
-    const baseLang = targetLang.split('-')[0];
+      const targetLang = preset.langCode.toLowerCase();
+      const baseLang = targetLang.split('-')[0];
 
-    const exactMatches = all.filter((v) => v.lang.toLowerCase() === targetLang);
-    if (exactMatches.length > 0) return exactMatches[0];
+      let bestVoice: SpeechSynthesisVoice = all[0];
+      let bestScore = -Infinity;
+      let bestGenderMatched = false;
 
-    const baseMatches = all.filter((v) => v.lang.toLowerCase().startsWith(baseLang));
-    if (baseMatches.length > 0) return baseMatches[0];
+      for (const candidate of all) {
+        const candLang = candidate.lang.toLowerCase();
+        const candGender = detectBrowserVoiceGender(candidate.name);
+        const nameLower = candidate.name.toLowerCase();
 
-    const spanishFallback = all.find((v) => v.lang.toLowerCase().startsWith('es'));
-    return spanishFallback ?? all[0];
-  }, []);
+        let score = 0;
+        if (candLang === targetLang) {
+          score += 120;
+        } else if (candLang.startsWith(`${baseLang}-`) || candLang === baseLang) {
+          score += 80;
+        } else if (candLang.startsWith('es') && baseLang === 'es') {
+          score += 65;
+        } else if (candLang.startsWith('es')) {
+          score += 20;
+        }
+
+        let genderMatched = false;
+        if (candGender === preset.gender) {
+          score += 300;
+          genderMatched = true;
+        } else if (candGender !== 'unknown') {
+          score -= 300;
+        }
+
+        if (
+          nameLower.includes('neural') ||
+          nameLower.includes('natural') ||
+          nameLower.includes('online')
+        ) {
+          score += 25;
+        }
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestVoice = candidate;
+          bestGenderMatched = genderMatched;
+        }
+      }
+
+      return {voice: bestVoice, genderMatched: bestGenderMatched};
+    },
+    [],
+  );
 
   const speakPresetWithBrowserVoice = useCallback(
     (spokenText: string, preset: VoicePreset, mode: 'sample' | 'preview') => {
@@ -350,7 +435,7 @@ export default function App() {
       stopAllSamples();
 
       const startSpeech = () => {
-        const matched = findMatchingBrowserVoice(preset);
+        const {voice: matched, genderMatched} = findMatchingBrowserVoice(preset);
         const utterance = new SpeechSynthesisUtterance(spokenText);
         if (matched) {
           utterance.voice = matched;
@@ -359,12 +444,27 @@ export default function App() {
           utterance.lang = preset.langCode;
         }
 
-        const genderBias = preset.gender === 'Masculina' ? -0.1 : 0.06;
+        const matchedGender = matched
+          ? detectBrowserVoiceGender(matched.name)
+          : 'unknown';
+        // Apply pitch offset only when the OS lacks a voice of the requested gender
+        let genderPitchOffset = 0;
+        if (!genderMatched) {
+          if (preset.gender === 'Masculina' && matchedGender !== 'Masculina') {
+            genderPitchOffset = -0.24;
+          } else if (preset.gender === 'Femenina' && matchedGender === 'Masculina') {
+            genderPitchOffset = 0.24;
+          }
+        }
+
         utterance.rate = mode === 'preview' ? Math.max(0.5, Math.min(2, speed)) : 1.0;
         utterance.pitch =
           mode === 'preview'
-            ? Math.max(0.5, Math.min(2, 1 + pitchSemitones * 0.065 + genderBias))
-            : Math.max(0.5, Math.min(2, 1 + genderBias));
+            ? Math.max(
+                0.5,
+                Math.min(2, 1 + pitchSemitones * 0.065 + genderPitchOffset),
+              )
+            : Math.max(0.5, Math.min(2, 1 + genderPitchOffset));
 
         utterance.onend = () => {
           setPlayingSampleId(null);
@@ -412,7 +512,7 @@ export default function App() {
       let blob = sampleCacheRef.current.get(voice.id);
       if (!blob) {
         setLoadingSampleId(voice.id);
-        const response = await fetch('/api/tts', {
+        const response = await fetch(apiUrl('/api/tts'), {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -583,7 +683,7 @@ export default function App() {
 
     try {
       const combinedStyle = `${selectedVoice.styleDirective} ${selectedStyle.directive}`.trim();
-      const response = await fetch('/api/tts', {
+      const response = await fetch(apiUrl('/api/tts'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({

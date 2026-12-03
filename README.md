@@ -54,25 +54,19 @@ El repositorio incluye un flujo de **GitHub Actions** (`.github/workflows/ci.yml
 
 ## Opciones de despliegue desde GitHub
 
-### 1. GitHub Pages (automático con GitHub Actions)
-El flujo `.github/workflows/pages.yml` compila automáticamente el frontend (`npx vite build --base=./`) y genera `404.html` para evitar errores **404 Page not found**:
-1. En tu repositorio de GitHub ve a **Settings → Pages**.
-2. En **Build and deployment → Source**, selecciona **GitHub Actions**.
-3. Al hacer `git push`, el sitio se publicará automáticamente. *(Nota: GitHub Pages es alojamiento estático; las voces neuronales de estudio y la extracción de PDF/DOCX requieren el servidor Node.js en Render o Docker).*
-
-### 2. Render (Blueprint full-stack automático)
-El archivo `render.yaml` permite desplegar el frontend y el servidor Node.js directamente conectando tu repositorio de GitHub en Render:
-- **Build Command**: `npm install && npm run build`
-- **Start Command**: `NODE_ENV=production npm start`
-- Agrega la variable secreta `GEMINI_API_KEY` en el panel de entorno.
-
-### 3. Railway / Fly.io / Cloud Run (Docker full-stack)
-El archivo `Dockerfile` construye una imagen lista para producción sobre `node:22-slim`:
-
+### 1. Render / Railway / Docker (Full-stack 100% fiel a Google AI Studio)
+Para que tu despliegue desde GitHub conserve exactamente las mismas **18 voces neuronales de estudio**, la exportación directa en **MP3/WAV** y la extracción de **PDF/DOCX**, despliega el repositorio con el servidor Node.js incluido (`server.ts`):
+- **Render (`render.yaml`)**: Build `npm install && npm run build`, Start `NODE_ENV=production npm start`, variable secreta `GEMINI_API_KEY`.
+- **Docker (`Dockerfile`)**:
 ```bash
 docker build -t voicelab-studio .
 docker run -p 3000:3000 -e GEMINI_API_KEY="tu_clave" voicelab-studio
 ```
+
+### 2. GitHub Pages (`.github/workflows/pages.yml`)
+1. En tu repositorio ve a **Settings → Pages → Source** y elige **GitHub Actions**.
+2. *(Recomendado para voces neuronales idénticas y descarga MP3/WAV)*: si despliegas el servidor en Render/Cloud Run, guarda su URL pública en **Settings → Secrets and variables → Actions → Variables** como `VITE_API_BASE_URL` (por ejemplo `https://tu-app.onrender.com`). El servidor ya incluye CORS habilitado.
+3. Si no configuras `VITE_API_BASE_URL`, GitHub Pages funcionará en modo navegador usando las voces locales del sistema con emparejamiento por género e idioma.
 
 ## Variables de entorno
 
