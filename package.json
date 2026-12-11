@@ -1,7 +1,7 @@
 {
   "name": "voicelab-studio",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Estudio de síntesis de voz en español con extracción automática de texto, vista previa interactiva y exportación MP3/WAV.",
   "type": "module",
   "engines": {

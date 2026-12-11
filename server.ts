@@ -320,7 +320,7 @@ async function startServer() {
           ? req.body.voiceName
           : 'Kore';
       const style =
-        typeof req.body?.style === 'string' ? req.body.style.trim().slice(0, 320) : '';
+        typeof req.body?.style === 'string' ? req.body.style.trim().slice(0, 500) : '';
       const modelTier = req.body?.modelTier === 'pro' ? 'pro' : 'lite';
       const modelName =
         modelTier === 'pro' ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts';

@@ -36,13 +36,22 @@ export function VoiceCatalogView({
   onSelectSystemAndUse,
 }: VoiceCatalogViewProps) {
   const [filter, setFilter] = useState<
-    'all' | 'spanish' | 'neural-hd' | 'multilingual' | 'female' | 'male' | 'favorites' | 'system'
+    | 'all'
+    | 'spanish'
+    | 'specialty'
+    | 'neural-hd'
+    | 'multilingual'
+    | 'female'
+    | 'male'
+    | 'favorites'
+    | 'system'
   >('all');
 
   const filteredNeural = useMemo(() => {
     if (filter === 'system') return [];
     return voices.filter((v) => {
       if (filter === 'spanish') return v.category === 'spanish';
+      if (filter === 'specialty') return Boolean(v.isSpecialty);
       if (filter === 'multilingual') return v.category === 'multilingual';
       if (filter === 'neural-hd') return v.engineTier === 'pro';
       if (filter === 'female') return v.gender === 'Femenina';
@@ -53,7 +62,9 @@ export function VoiceCatalogView({
   }, [voices, filter, favoriteVoiceIds]);
 
   const filteredSystemVoices = useMemo(() => {
-    if (filter === 'neural-hd' || filter === 'multilingual') return [];
+    if (filter === 'neural-hd' || filter === 'multilingual' || filter === 'specialty') {
+      return [];
+    }
     return systemVoices.filter((sv) => {
       if (filter === 'spanish') return sv.isSpanish;
       if (filter === 'female') return sv.gender === 'Femenina';
@@ -82,7 +93,7 @@ export function VoiceCatalogView({
             Catálogo completo de voces
           </h1>
           <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">
-            Filtra por género (Femenina / Masculina), marca tus favoritas, escucha muestras de estudio y selecciona la voz ideal.
+            Filtra por género (Femenina / Masculina), temáticas especializadas, marca tus favoritas, escucha muestras de estudio y selecciona la voz ideal.
           </p>
         </div>
 
@@ -91,6 +102,7 @@ export function VoiceCatalogView({
             [
               {id: 'all', label: 'Todas'},
               {id: 'spanish', label: 'Español'},
+              {id: 'specialty', label: 'Temáticas'},
               {id: 'female', label: 'Femeninas'},
               {id: 'male', label: 'Masculinas'},
               {id: 'favorites', label: `Favoritas (${favoriteVoiceIds.length})`},

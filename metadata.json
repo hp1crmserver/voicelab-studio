@@ -1,6 +1,6 @@
 {
   "name": "VozLab",
-  "description": "VoiceLab-studio v1.1 — Estudio avanzado de síntesis de voz en español con voces neuronales y del sistema, extracción de documentos y exportación MP3/WAV.",
+  "description": "VoiceLab-studio v1.2 — Estudio avanzado de síntesis de voz con catálogo ampliado, diseño de voz personalizada, proyectos JSON portables, extracción de documentos y exportación MP3/WAV.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

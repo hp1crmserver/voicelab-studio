@@ -4,11 +4,13 @@ import {
   Download,
   Eraser,
   FileText,
+  FolderOpen,
   History,
   Loader2,
   Moon,
   Play,
   RotateCcw,
+  Save,
   Sparkles,
   Square,
   Star,
@@ -28,10 +30,12 @@ import {AudioPreviewPlayer} from './components/AudioPreviewPlayer';
 import {HistoryView} from './components/HistoryView';
 import {VoiceCatalogView} from './components/VoiceCatalogView';
 import {
+  GEMINI_BASE_VOICES,
   SAMPLE_SCRIPTS,
   STYLE_PRESETS,
   VOICE_PRESETS,
   type AudioFormat,
+  type GeminiVoiceName,
   type SystemVoiceItem,
   type VoicePreset,
 } from './data/voices';
@@ -55,9 +59,15 @@ import {
   triggerAudioDownload,
   type HistoryRecord,
 } from './utils/historyStore';
+import {
+  exportProjectToJsonFile,
+  isVoiceLabProjectJson,
+  parseProjectJson,
+  type VoiceLabProjectSettings,
+} from './utils/projectStore';
 
 const FEMALE_VOICE_TOKENS = [
-  'sofia', 'sofía', 'carmen', 'camila', 'valentina', 'mariana', 'valeria',
+  'sofia', 'sofía', 'sophia', 'carmen', 'camila', 'valentina', 'mariana', 'valeria',
   'lucia', 'lucía', 'elena', 'claire', 'camille', 'helena', 'laura', 'sabina',
   'monica', 'mónica', 'paulina', 'dalia', 'paloma', 'francisca', 'salome',
   'salomé', 'maria', 'maría', 'andrea', 'conchita', 'penelope', 'penélope',
@@ -66,7 +76,9 @@ const FEMALE_VOICE_TOKENS = [
   'paola', 'victoria', 'marisol', 'angela', 'ángela', 'rosa', 'clara', 'ana',
   'sara', 'lola', 'zira', 'hazel', 'susan', 'samantha', 'karen', 'serena',
   'kate', 'libby', 'sonia', 'jenny', 'aria', 'emma', 'olivia', 'ava', 'denise',
-  'eloise', 'éloïse', 'thalita', 'female', 'mujer', 'femenin',
+  'eloise', 'éloïse', 'thalita', 'aurora', 'nadia', 'beatriz', 'giulia', 'alice',
+  'hannah', 'katja', 'ines', 'inês', 'haruka', 'kyoko', 'sunhi', 'heami', 'elsa',
+  'female', 'mujer', 'femenin',
 ];
 
 const MALE_VOICE_TOKENS = [
@@ -77,7 +89,9 @@ const MALE_VOICE_TOKENS = [
   'mark', 'george', 'daniel', 'ryan', 'guy', 'christopher', 'eric', 'brian',
   'liam', 'arnau', 'nil', 'teo', 'ramon', 'ramón', 'santiago', 'rodrigo',
   'gerardo', 'salomon', 'salomón', 'alberto', 'ivan', 'iván', 'henri',
-  'jerome', 'jérôme', 'fabio', 'male', 'hombre', 'masculin',
+  'jerome', 'jérôme', 'fabio', 'rafael', 'joaquin', 'joaquín', 'bruno', 'hector',
+  'héctor', 'enzo', 'lorenzo', 'cosimo', 'lukas', 'stefan', 'otoya', 'minho',
+  'injoon', 'male', 'hombre', 'masculin',
 ];
 
 function detectBrowserVoiceGender(
@@ -175,8 +189,20 @@ export default function App() {
   const [text, setText] = useState(SAMPLE_SCRIPTS[0].text);
   const [voiceEngine, setVoiceEngine] = useState<'neural' | 'system'>('neural');
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>(VOICE_PRESETS[0].id);
+  const [customVoiceEnabled, setCustomVoiceEnabled] = useState(false);
+  const [customVoiceBase, setCustomVoiceBase] = useState<GeminiVoiceName>('Zephyr');
+  const [customVoiceDirective, setCustomVoiceDirective] = useState(
+    'Locutora de estudio cálida, pausada y expresiva, con dicción clara y ritmo de documental.',
+  );
   const [voiceFilter, setVoiceFilter] = useState<
-    'all' | 'spanish' | 'neural-hd' | 'multilingual' | 'female' | 'male' | 'favorites'
+    | 'all'
+    | 'spanish'
+    | 'specialty'
+    | 'neural-hd'
+    | 'multilingual'
+    | 'female'
+    | 'male'
+    | 'favorites'
   >('spanish');
   const [systemVoiceFilter, setSystemVoiceFilter] = useState<
     'all' | 'spanish' | 'female' | 'male' | 'favorites'
@@ -250,6 +276,7 @@ export default function App() {
 
   // File import / extraction / notices
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const projectFileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [isExtractingFile, setIsExtractingFile] = useState(false);
@@ -308,6 +335,30 @@ export default function App() {
     [selectedVoiceId],
   );
 
+  const effectiveNeuralVoice = useMemo<VoicePreset>(() => {
+    if (!customVoiceEnabled) return selectedVoice;
+    const baseInfo =
+      GEMINI_BASE_VOICES.find((b) => b.id === customVoiceBase) ?? GEMINI_BASE_VOICES[0];
+    const cleanDirective =
+      customVoiceDirective.trim() ||
+      'Voz neuronal de estudio personalizada, clara y expresiva.';
+    return {
+      id: `custom:${customVoiceBase}:${cleanDirective}`,
+      name: `Personalizada (${baseInfo.label})`,
+      geminiVoice: baseInfo.id,
+      engineTier: 'pro',
+      engineLabel: 'Neuronal HD',
+      region: 'Diseño de voz',
+      langCode: 'es-ES',
+      category: 'spanish',
+      gender: baseInfo.gender,
+      toneDescriptor: cleanDirective,
+      styleDirective: cleanDirective,
+      sampleText:
+        'Hola, esta es una muestra de tu voz personalizada diseñada en VoiceLab-studio.',
+    };
+  }, [customVoiceEnabled, customVoiceBase, customVoiceDirective, selectedVoice]);
+
   const selectedSystemVoice = useMemo(
     () =>
       systemVoices.find((v) => v.voiceURI === selectedSystemVoiceURI) ??
@@ -324,6 +375,7 @@ export default function App() {
     () =>
       VOICE_PRESETS.filter((v) => {
         if (voiceFilter === 'spanish') return v.category === 'spanish';
+        if (voiceFilter === 'specialty') return Boolean(v.isSpecialty);
         if (voiceFilter === 'multilingual') return v.category === 'multilingual';
         if (voiceFilter === 'neural-hd') return v.engineTier === 'pro';
         if (voiceFilter === 'female') return v.gender === 'Femenina';
@@ -381,7 +433,7 @@ export default function App() {
       (lastPreviewParams.engine !== voiceEngine ||
         lastPreviewParams.text !== text.trim() ||
         (voiceEngine === 'neural' &&
-          (lastPreviewParams.voiceId !== selectedVoiceId ||
+          (lastPreviewParams.voiceId !== effectiveNeuralVoice.id ||
             lastPreviewParams.styleId !== selectedStyleId)) ||
         (voiceEngine === 'system' &&
           lastPreviewParams.systemVoiceURI !== selectedSystemVoiceURI) ||
@@ -740,7 +792,7 @@ export default function App() {
       if (isPlayingSystemPreview) {
         stopAllSamples();
       } else {
-        speakPresetWithBrowserVoice(trimmed, selectedVoice, 'preview');
+        speakPresetWithBrowserVoice(trimmed, effectiveNeuralVoice, 'preview');
       }
       return;
     }
@@ -785,7 +837,7 @@ export default function App() {
         stopAllSamples();
       } else {
         if (isPlayingSystemPreview) stopAllSamples();
-        speakPresetWithBrowserVoice(trimmed, selectedVoice, 'preview');
+        speakPresetWithBrowserVoice(trimmed, effectiveNeuralVoice, 'preview');
       }
       return;
     }
@@ -796,15 +848,15 @@ export default function App() {
     setSavedSignature(null);
 
     try {
-      const combinedStyle = `${selectedVoice.styleDirective} ${selectedStyle.directive}`.trim();
+      const combinedStyle = `${effectiveNeuralVoice.styleDirective} ${selectedStyle.directive}`.trim();
       const response = await fetch(apiUrl('/api/tts'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
           text: trimmed,
-          voiceName: selectedVoice.geminiVoice,
+          voiceName: effectiveNeuralVoice.geminiVoice,
           style: combinedStyle,
-          modelTier: selectedVoice.engineTier,
+          modelTier: effectiveNeuralVoice.engineTier,
         }),
       });
 
@@ -812,7 +864,7 @@ export default function App() {
       if (response.status === 404 || !contentType.includes('application/json')) {
         setHasBackend(false);
         setIsGenerating(false);
-        speakPresetWithBrowserVoice(trimmed, selectedVoice, 'preview');
+        speakPresetWithBrowserVoice(trimmed, effectiveNeuralVoice, 'preview');
         return;
       }
 
@@ -827,7 +879,7 @@ export default function App() {
         samples: decoded.samples,
         sampleRate: decoded.sampleRate,
         text: trimmed,
-        voiceId: selectedVoice.id,
+        voiceId: effectiveNeuralVoice.id,
         styleId: selectedStyle.id,
       };
       const processed = processSpeedAndPitch(decoded.samples, speed, pitchSemitones);
@@ -835,7 +887,7 @@ export default function App() {
       const peaks = computeWaveformPeaks(processed, 72);
       const duration = processed.length / decoded.sampleRate;
 
-      const key = `${trimmed}:${selectedVoice.id}:${selectedStyle.id}:${speed.toFixed(2)}:${pitchSemitones}`;
+      const key = `${trimmed}:${effectiveNeuralVoice.id}:${selectedStyle.id}:${speed.toFixed(2)}:${pitchSemitones}`;
       dspKeyRef.current = key;
       setRawSynthesis(nextRaw);
       setProcessedSamples(processed);
@@ -845,7 +897,7 @@ export default function App() {
       setLastPreviewParams({
         engine: 'neural',
         text: trimmed,
-        voiceId: selectedVoice.id,
+        voiceId: effectiveNeuralVoice.id,
         systemVoiceURI: selectedSystemVoiceURI,
         styleId: selectedStyle.id,
         speed,
@@ -878,7 +930,7 @@ export default function App() {
         if (voiceEngine === 'system' && selectedSystemVoice) {
           speakWithSystemVoice(trimmed, selectedSystemVoice.voiceURI, 'preview');
         } else {
-          speakPresetWithBrowserVoice(trimmed, selectedVoice, 'preview');
+          speakPresetWithBrowserVoice(trimmed, effectiveNeuralVoice, 'preview');
         }
       }, 50);
       return;
@@ -887,10 +939,10 @@ export default function App() {
     if (
       rawSynthesis &&
       rawSynthesis.text === trimmed &&
-      rawSynthesis.voiceId === selectedVoice.id &&
+      rawSynthesis.voiceId === effectiveNeuralVoice.id &&
       rawSynthesis.styleId === selectedStyle.id
     ) {
-      const key = `${trimmed}:${selectedVoice.id}:${selectedStyle.id}:${speed.toFixed(2)}:${pitchSemitones}`;
+      const key = `${trimmed}:${effectiveNeuralVoice.id}:${selectedStyle.id}:${speed.toFixed(2)}:${pitchSemitones}`;
       if (dspKeyRef.current !== key || !previewBlob) {
         const processed = processSpeedAndPitch(
           rawSynthesis.samples,
@@ -910,7 +962,7 @@ export default function App() {
       setLastPreviewParams({
         engine: 'neural',
         text: trimmed,
-        voiceId: selectedVoice.id,
+        voiceId: effectiveNeuralVoice.id,
         systemVoiceURI: selectedSystemVoiceURI,
         styleId: selectedStyle.id,
         speed,
@@ -943,9 +995,9 @@ export default function App() {
       id: crypto.randomUUID(),
       title: derivedTitle,
       text: rawSynthesis.text,
-      voiceId: selectedVoice.id,
-      voiceName: selectedVoice.name,
-      voiceRegion: selectedVoice.region,
+      voiceId: effectiveNeuralVoice.id,
+      voiceName: effectiveNeuralVoice.name,
+      voiceRegion: effectiveNeuralVoice.region,
       styleId: selectedStyle.id,
       speed,
       pitchSemitones,
@@ -964,7 +1016,7 @@ export default function App() {
     processedSamples,
     format,
     title,
-    selectedVoice,
+    effectiveNeuralVoice,
     selectedStyle,
     speed,
     pitchSemitones,
@@ -1026,6 +1078,96 @@ export default function App() {
     }
   };
 
+  const applyImportedProject = (
+    imported: VoiceLabProjectSettings,
+    sourceLabel: string,
+  ) => {
+    stopAllSamples();
+    setTitle(imported.title);
+    setText(imported.text.slice(0, MAX_CHARS));
+    setVoiceEngine(imported.voiceEngine);
+    setSelectedVoiceId(imported.selectedVoiceId);
+    setCustomVoiceEnabled(imported.customVoiceEnabled);
+    setCustomVoiceBase(imported.customVoiceBase);
+    if (imported.customVoiceDirective) {
+      setCustomVoiceDirective(imported.customVoiceDirective);
+    }
+    setSelectedStyleId(imported.selectedStyleId);
+    setSpeed(imported.speed);
+    setPitchSemitones(imported.pitchSemitones);
+    setFormat(imported.format);
+
+    if (systemVoices.length > 0 && (imported.selectedSystemVoiceURI || imported.selectedSystemVoiceName)) {
+      const matchedSystem =
+        systemVoices.find((v) => v.voiceURI === imported.selectedSystemVoiceURI) ??
+        systemVoices.find(
+          (v) =>
+            imported.selectedSystemVoiceName &&
+            v.name.toLowerCase() === imported.selectedSystemVoiceName.toLowerCase(),
+        );
+      if (matchedSystem) {
+        setSelectedSystemVoiceURI(matchedSystem.voiceURI);
+      }
+    }
+
+    if (imported.favoriteVoiceIds && imported.favoriteVoiceIds.length > 0) {
+      setFavoriteVoiceIds((prev) =>
+        Array.from(new Set([...prev, ...imported.favoriteVoiceIds!])),
+      );
+    }
+
+    setRawSynthesis(null);
+    setProcessedSamples(null);
+    setPreviewBlob(null);
+    setPreviewPeaks([]);
+    setPreviewDuration(0);
+    setSavedSignature(null);
+    setLastPreviewParams(null);
+    setPreviewError(null);
+    setEditorError(null);
+    setEditorNotice(
+      `Proyecto "${sourceLabel}" importado con todos sus ajustes (voz, estilo, velocidad ${imported.speed.toFixed(2)}x, tono ${imported.pitchSemitones > 0 ? `+${imported.pitchSemitones}` : imported.pitchSemitones} st y formato ${imported.format.toUpperCase()}).`,
+    );
+  };
+
+  const handleSaveProject = () => {
+    setEditorError(null);
+    const filename = exportProjectToJsonFile({
+      title,
+      text,
+      voiceEngine,
+      selectedVoiceId,
+      selectedSystemVoiceURI,
+      selectedSystemVoiceName: selectedSystemVoice?.name,
+      selectedStyleId,
+      customVoiceEnabled,
+      customVoiceBase,
+      customVoiceDirective,
+      speed,
+      pitchSemitones,
+      format,
+      favoriteVoiceIds,
+    });
+    setEditorNotice(`Proyecto guardado con todos sus ajustes en "${filename}".`);
+  };
+
+  const handleImportProjectFile = async (file: File) => {
+    setEditorNotice(null);
+    setEditorError(null);
+    setPreviewError(null);
+    try {
+      const raw = await file.text();
+      const imported = parseProjectJson(raw);
+      applyImportedProject(imported, file.name);
+    } catch (err) {
+      setEditorError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo importar el proyecto JSON.',
+      );
+    }
+  };
+
   const handleImportFile = async (file: File) => {
     setEditorNotice(null);
     setEditorError(null);
@@ -1033,6 +1175,15 @@ export default function App() {
     setIsExtractingFile(true);
 
     try {
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const raw = await file.text();
+        if (isVoiceLabProjectJson(raw)) {
+          const imported = parseProjectJson(raw);
+          applyImportedProject(imported, file.name);
+          return;
+        }
+      }
+
       const parsed = await parseImportedTextFile(file);
       if (!parsed.text) {
         setEditorError('No se encontró texto legible dentro del archivo seleccionado.');
@@ -1109,7 +1260,19 @@ export default function App() {
     setVoiceEngine('neural');
     setTitle(item.title);
     setText(item.text);
-    setSelectedVoiceId(item.voiceId);
+    if (item.voiceId.startsWith('custom:')) {
+      const [, base, ...rest] = item.voiceId.split(':');
+      setCustomVoiceEnabled(true);
+      if (GEMINI_BASE_VOICES.some((b) => b.id === base)) {
+        setCustomVoiceBase(base as GeminiVoiceName);
+      }
+      if (rest.length > 0) {
+        setCustomVoiceDirective(rest.join(':'));
+      }
+    } else {
+      setCustomVoiceEnabled(false);
+      setSelectedVoiceId(item.voiceId);
+    }
     setSelectedStyleId(item.styleId);
     setSpeed(item.speed);
     setPitchSemitones(item.pitchSemitones);
@@ -1124,7 +1287,7 @@ export default function App() {
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="sticky top-0 z-30 border-b border-slate-300/90 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-[#070B14]/95">
         <div className="mx-auto flex max-w-[1360px] items-center justify-between gap-8 px-4 py-3 sm:px-6 lg:px-8">
-          {/* Zone 1: Brand icon, single-line wordmark, and v1.0 */}
+          {/* Zone 1: Brand icon, single-line wordmark, and v1.2 */}
           <button
             type="button"
             onClick={() => setActiveTab('studio')}
@@ -1137,7 +1300,7 @@ export default function App() {
               VoiceLab-studio
             </span>
             <span className="font-mono text-xs font-medium text-slate-500 dark:text-slate-400">
-              v1.1
+              v1.2
             </span>
           </button>
 
@@ -1212,29 +1375,65 @@ export default function App() {
       <main className="mx-auto max-w-[1360px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         {activeTab === 'studio' && (
           <div className="space-y-8">
-            {/* Editorial intro header */}
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            {/* Editorial intro header + Project JSON controls */}
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight text-slate-950 dark:text-slate-50 sm:text-3xl text-balance">
                   Estudio de conversión de texto a audio
                 </h1>
                 <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">
-                  Importa documentos (PDF, Word, texto o subtítulos), escribe o pega contenido, escucha la vista previa con velocidad y tono ajustables y descarga en MP3 o WAV.
+                  Importa documentos (PDF, Word, texto o subtítulos), escribe o pega contenido, diseña o elige entre {VOICE_PRESETS.length} voces, guarda proyectos en JSON y descarga en MP3 o WAV.
                 </p>
               </div>
-              <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap shrink-0">
-                <span>Voz activa:</span>
-                <span className="font-semibold text-slate-950 dark:text-slate-50">
-                  {voiceEngine === 'neural'
-                    ? selectedVoice.name
-                    : selectedSystemVoice?.name || 'Sistema'}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {voiceEngine === 'neural'
-                    ? selectedVoice.engineLabel
-                    : 'Sistema'}
-                </span>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center lg:flex-col lg:items-end shrink-0">
+                <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  <span>Voz activa:</span>
+                  <span className="font-semibold text-slate-950 dark:text-slate-50">
+                    {voiceEngine === 'neural'
+                      ? effectiveNeuralVoice.name
+                      : selectedSystemVoice?.name || 'Sistema'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {voiceEngine === 'neural'
+                      ? effectiveNeuralVoice.engineLabel
+                      : 'Sistema'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={projectFileInputRef}
+                    type="file"
+                    accept=".json,.voicelab.json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        void handleImportProjectFile(file);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => projectFileInputRef.current?.click()}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Importar proyecto
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveProject}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-900/70 whitespace-nowrap shrink-0"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Guardar proyecto
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1452,9 +1651,9 @@ export default function App() {
                   previewBlob={previewBlob}
                   peaks={previewPeaks}
                   durationSec={previewDuration}
-                  voiceName={selectedVoice.name}
-                  voiceRegion={selectedVoice.region}
-                  voiceEngineLabel={selectedVoice.engineLabel}
+                  voiceName={effectiveNeuralVoice.name}
+                  voiceRegion={effectiveNeuralVoice.region}
+                  voiceEngineLabel={effectiveNeuralVoice.engineLabel}
                   speed={speed}
                   pitchSemitones={pitchSemitones}
                   format={format}
@@ -1490,9 +1689,12 @@ export default function App() {
                     <div className="inline-flex items-center gap-1 rounded-lg bg-slate-200/80 p-1 dark:bg-slate-800">
                       <button
                         type="button"
-                        onClick={() => setVoiceEngine('neural')}
+                        onClick={() => {
+                          setVoiceEngine('neural');
+                          setCustomVoiceEnabled(false);
+                        }}
                         className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                          voiceEngine === 'neural'
+                          voiceEngine === 'neural' && !customVoiceEnabled
                             ? 'bg-white text-slate-950 shadow-xs dark:bg-slate-950 dark:text-slate-50'
                             : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-slate-50'
                         }`}
@@ -1501,7 +1703,24 @@ export default function App() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setVoiceEngine('system')}
+                        onClick={() => {
+                          setVoiceEngine('neural');
+                          setCustomVoiceEnabled(true);
+                        }}
+                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          voiceEngine === 'neural' && customVoiceEnabled
+                            ? 'bg-white text-slate-950 shadow-xs dark:bg-slate-950 dark:text-slate-50'
+                            : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-slate-50'
+                        }`}
+                      >
+                        Personalizada
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoiceEngine('system');
+                          setCustomVoiceEnabled(false);
+                        }}
                         className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                           voiceEngine === 'system'
                             ? 'bg-white text-slate-950 shadow-xs dark:bg-slate-950 dark:text-slate-50'
@@ -1513,13 +1732,14 @@ export default function App() {
                     </div>
                   </div>
 
-                  {voiceEngine === 'neural' ? (
+                  {voiceEngine === 'neural' && !customVoiceEnabled ? (
                     <>
                       <div className="mt-3 flex flex-wrap items-center gap-1.5">
                         {(
                           [
                             {id: 'all', label: 'Todas'},
                             {id: 'spanish', label: 'Español'},
+                            {id: 'specialty', label: 'Temáticas'},
                             {id: 'female', label: 'Femeninas'},
                             {id: 'male', label: 'Masculinas'},
                             {id: 'favorites', label: `Favoritas (${neuralFavoriteCount})`},
@@ -1661,6 +1881,157 @@ export default function App() {
                         </div>
                       </div>
                     </>
+                  ) : voiceEngine === 'neural' && customVoiceEnabled ? (
+                    <div className="mt-3 space-y-4">
+                      <p className="text-xs text-slate-700 dark:text-slate-300">
+                        Diseña una voz única desde cero eligiendo el timbre base y describiendo el acento, carácter, edad o emoción deseada.
+                      </p>
+
+                      <div>
+                        <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                          Timbre base
+                        </span>
+                        <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          {GEMINI_BASE_VOICES.map((base) => {
+                            const active = customVoiceBase === base.id;
+                            return (
+                              <button
+                                key={base.id}
+                                type="button"
+                                onClick={() => setCustomVoiceBase(base.id)}
+                                className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                                  active
+                                    ? 'border-indigo-700 bg-indigo-50 dark:border-indigo-400 dark:bg-indigo-950/50'
+                                    : 'border-slate-300 bg-white hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/60 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span
+                                    className={`text-xs font-semibold ${
+                                      active
+                                        ? 'text-indigo-800 dark:text-indigo-200'
+                                        : 'text-slate-950 dark:text-slate-50'
+                                    }`}
+                                  >
+                                    {base.label}
+                                  </span>
+                                  <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                                    {base.gender}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                                  {base.timbre}
+                                </p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="custom-voice-prompt"
+                            className="text-xs font-semibold text-slate-800 dark:text-slate-200"
+                          >
+                            Descripción de la voz personalizada
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => void handlePlayVoiceSample(effectiveNeuralVoice)}
+                            disabled={loadingSampleId === effectiveNeuralVoice.id}
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-60 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+                          >
+                            {loadingSampleId === effectiveNeuralVoice.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : playingSampleId === effectiveNeuralVoice.id ? (
+                              <Square className="h-3 w-3 fill-current text-indigo-700 dark:text-indigo-300" />
+                            ) : (
+                              <Volume2 className="h-3.5 w-3.5" />
+                            )}
+                            <span>
+                              {playingSampleId === effectiveNeuralVoice.id
+                                ? 'Detener'
+                                : 'Probar diseño'}
+                            </span>
+                          </button>
+                        </div>
+
+                        <textarea
+                          id="custom-voice-prompt"
+                          rows={3}
+                          maxLength={320}
+                          value={customVoiceDirective}
+                          onChange={(e) => setCustomVoiceDirective(e.target.value)}
+                          placeholder="Ej.: Locutor maduro con acento mexicano suave, tono misterioso de novela negra y pausas elegantes..."
+                          className="mt-2 w-full resize-none rounded-lg border border-slate-300 bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-950 placeholder:text-slate-500 focus:border-indigo-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-50 dark:placeholder:text-slate-400"
+                        />
+
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {[
+                            {
+                              label: 'Radio nocturna',
+                              base: 'Charon' as GeminiVoiceName,
+                              prompt:
+                                'Locutor nocturno de radio en español, timbre íntimo, grave, cálido y relajado.',
+                            },
+                            {
+                              label: 'Cuento mágico',
+                              base: 'Zephyr' as GeminiVoiceName,
+                              prompt:
+                                'Narradora dulce y teatral de cuentos fantásticos, con asombro y pausas encantadoras.',
+                            },
+                            {
+                              label: 'Documental serio',
+                              base: 'Fenrir' as GeminiVoiceName,
+                              prompt:
+                                'Voz masculina seria de documental histórico, pausada, sobria y con gran autoridad.',
+                            },
+                            {
+                              label: 'Spot publicitario',
+                              base: 'Kore' as GeminiVoiceName,
+                              prompt:
+                                'Locutora comercial brillante, dinámica, entusiasta y muy persuasiva en español neutro.',
+                            },
+                          ].map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => {
+                                setCustomVoiceBase(preset.base);
+                                setCustomVoiceDirective(preset.prompt);
+                              }}
+                              className="rounded-md border border-slate-200 bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Style Preset */}
+                      <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
+                        <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                          Estilo de interpretación
+                        </span>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {STYLE_PRESETS.map((style) => (
+                            <button
+                              key={style.id}
+                              type="button"
+                              onClick={() => setSelectedStyleId(style.id)}
+                              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                selectedStyleId === style.id
+                                  ? 'border-indigo-700 bg-indigo-700 text-white dark:border-indigo-400 dark:bg-indigo-500 dark:text-slate-950'
+                                  : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                              }`}
+                            >
+                              {style.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
                   ) : (
                     <div className="mt-3 space-y-3">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -2038,6 +2409,7 @@ export default function App() {
             onPlaySample={(voice) => void handlePlayVoiceSample(voice)}
             onSelectAndUse={(voice) => {
               setVoiceEngine('neural');
+              setCustomVoiceEnabled(false);
               setSelectedVoiceId(voice.id);
               setActiveTab('studio');
             }}
@@ -2045,6 +2417,7 @@ export default function App() {
             onPlaySystemSample={handlePlaySystemSample}
             onSelectSystemAndUse={(sv) => {
               setVoiceEngine('system');
+              setCustomVoiceEnabled(false);
               setSelectedSystemVoiceURI(sv.voiceURI);
               setActiveTab('studio');
             }}
